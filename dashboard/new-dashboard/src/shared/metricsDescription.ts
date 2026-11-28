@@ -495,7 +495,13 @@ export const metricsDescription: Map<string, string | MetricInfo> = new Map<stri
   ["Memory | IDE | RESIDENT SIZE (MB) 95th pctl", metricInfo("95th-percentile resident set size — near-peak real memory footprint.", "mebibytes")],
   ["editor.typing.latency#90", metricInfo("90th percentile of keystroke latency in the editor across the typing run.", "milliseconds")],
   ["editor.typing.latency#max", metricInfo("Keystroke latency of the slowest keystroke in the typing run.", "milliseconds")],
-  ["ui.latency#max_value", metricInfo("Maximum UI latency during the run.", "milliseconds")],
+  [
+    "ui.latency#max_value",
+    metricInfo(
+      "Maximum of the ui.latency probes of the run; the IDE logs one at most every 100 s, so a run shorter than that has only the first, taken shortly after startup.",
+      "milliseconds"
+    ),
+  ],
   ["ui.lagging#max_value", metricInfo("Maximum UI-thread lag during the run — the longest stretch the EDT stayed blocked and unresponsive.", "milliseconds")],
   ["typing#ui.lagging#max_value", metricInfo("Longest UI-thread lag between the first and the last keystroke of the typing run; 0 when no lag reached 100 ms.", "milliseconds")],
 

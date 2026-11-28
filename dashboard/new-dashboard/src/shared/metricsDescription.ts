@@ -295,7 +295,7 @@ export const metricsDescription: Map<string, string | MetricInfo> = new Map<stri
   ],
   [
     "lagging_with_threshold_10_during_indexing_total_time",
-    metricInfo("Total UI lag during indexing: the sum of the EDT stalls longer than 10 ms while indexes were built.", "milliseconds"),
+    metricInfo("Total UI lag during indexing: the sum of the EDT probes of 10 ms or more while indexes were built. The IDE probes the EDT once per second, so the sum samples the stalls and does not add up all of them.", "milliseconds"),
   ],
   ["lagging_during_indexing_events_count_with_time_ge_10_lt_30", metricInfo("Number of UI lags from 10 to 30 ms during indexing.", "counter", undefined, "lower")],
   ["lagging_during_indexing_events_count_with_time_ge_30_lt_50", metricInfo("Number of UI lags from 30 to 50 ms during indexing.", "counter", undefined, "lower")],

@@ -2,9 +2,12 @@ import { describe, expect, it } from "vitest"
 import { getMinYAxisTop } from "../../src/components/charts/yAxisRange"
 
 describe("minimum y-axis top", () => {
-  it.each([["ui.lagging#average"], ["ui.lagging#max"], ["ui.lagging#max_value"], ["ui.lagging#sum"]])("frames the lagging duration %s up to 5 s", (measure) => {
-    expect(getMinYAxisTop([measure])).toBe(3000)
-  })
+  it.each([["ui.lagging#average"], ["ui.lagging#max"], ["ui.lagging#max_value"], ["ui.lagging#sum"], ["typing#ui.lagging#max_value"]])(
+    "frames the lagging duration %s up to 5 s",
+    (measure) => {
+      expect(getMinYAxisTop([measure])).toBe(3000)
+    }
+  )
 
   it("frames a chart combining several lagging durations", () => {
     expect(getMinYAxisTop(["ui.lagging#average", "ui.lagging#max"])).toBe(3000)

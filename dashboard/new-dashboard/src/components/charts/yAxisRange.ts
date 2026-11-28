@@ -7,7 +7,7 @@ const LAGGING_SHARE_TOP_PERCENT = 10
 // Lagging measures that are durations in milliseconds. "#count" (a number of lags) and
 // "#percentage_share" are on completely different scales, so they get their own frame or none at all -
 // including on a chart that mixes them with the durations.
-const LAGGING_DURATION_MEASURES: ReadonlySet<string> = new Set(["ui.lagging#average", "ui.lagging#max", "ui.lagging#max_value", "ui.lagging#sum"])
+const LAGGING_DURATION_MEASURES: ReadonlySet<string> = new Set(["ui.lagging#average", "ui.lagging#max", "ui.lagging#max_value", "ui.lagging#sum", "typing#ui.lagging#max_value"])
 
 const LAGGING_SHARE_MEASURE = "ui.lagging#percentage_share"
 

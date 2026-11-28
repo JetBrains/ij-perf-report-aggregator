@@ -68,6 +68,12 @@
       :charts="indexingBreakdown"
     />
 
+    <PerProjectBreakdown
+      title="UI lags during indexing per project"
+      :projects="indexingProjects"
+      :charts="uiLagBreakdown"
+    />
+
     <AdditionalMetrics :projects="allProjects" />
   </DashboardPage>
 </template>
@@ -123,7 +129,10 @@ const parsingCharts: ChartDef[] = [
 
 const scanningCharts: ChartDef[] = [{ key: "scanningTime", label: "Scanning Time", measure: "scanningTimeWithoutPauses" }]
 
-const responsivenessCharts: ChartDef[] = [{ key: "uiLag", label: "UI Lag During Indexing", measure: "lagging_with_threshold_10_during_indexing_total_time" }]
+const responsivenessCharts: ChartDef[] = [
+  { key: "uiLag", label: "UI Lag During Indexing", measure: "lagging_with_threshold_10_during_indexing_total_time" },
+  { key: "uiLagsOver100", label: "UI Lags of 100 ms or More", measure: "lagging_during_indexing_events_count_with_time_ge_100" },
+]
 
 const allGroups: GroupDef[] = [
   { value: "total", title: "Total Indexing", prefix: "Total", projects: indexingProjects, charts: indexingCharts },
@@ -138,6 +147,20 @@ const allGroups: GroupDef[] = [
 const indexingBreakdown: BreakdownChart[] = [
   { key: "indexSize", label: "Index size by index", measures: ["indexSize#stubs", "indexSize#idindex", "indexSize#trigram.index"] },
   { key: "processingTime", label: "Processing time by file type", measures: ["processingTime#Go", "processingTime#YAML", "processingTime#JSON", "processingTime#protobuf"] },
+]
+
+// The lags are sampled once per second, so the counts per length show a shift between short and long lags that the total hides.
+const uiLagBreakdown: BreakdownChart[] = [
+  {
+    key: "uiLagsByLength",
+    label: "UI lags by length",
+    measures: [
+      "lagging_during_indexing_events_count_with_time_ge_10_lt_30",
+      "lagging_during_indexing_events_count_with_time_ge_30_lt_50",
+      "lagging_during_indexing_events_count_with_time_ge_50_lt_100",
+      "lagging_during_indexing_events_count_with_time_ge_100",
+    ],
+  },
 ]
 
 const indexingPipelineCharts: ChartDef[] = [

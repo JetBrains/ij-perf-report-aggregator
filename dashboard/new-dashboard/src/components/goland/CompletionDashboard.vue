@@ -65,7 +65,7 @@ const allGroups = [
     charts: [
       { key: "totalTime", label: "Total Time", measure: "typing" },
       { key: "keystrokeLatency", label: "Keystroke latency", measure: ["typing#latency#mean_value", "editor.typing.latency#90", "editor.typing.latency#max"] },
-      { key: "uiStalls", label: "UI stalls (max)", measure: ["ui.lagging#max_value", "ui.latency#max_value"] },
+      { key: "uiStalls", label: "UI stalls while typing (max)", measure: "typing#ui.lagging#max_value" },
       { key: "codeAnalysis", label: "Code analysis after typing", measure: "typingCodeAnalyzing" },
     ],
   },

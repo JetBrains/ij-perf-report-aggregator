@@ -497,6 +497,7 @@ export const metricsDescription: Map<string, string | MetricInfo> = new Map<stri
   ["editor.typing.latency#max", metricInfo("Keystroke latency of the slowest keystroke in the typing run.", "milliseconds")],
   ["ui.latency#max_value", metricInfo("Maximum UI latency during the run.", "milliseconds")],
   ["ui.lagging#max_value", metricInfo("Maximum UI-thread lag during the run — the longest stretch the EDT stayed blocked and unresponsive.", "milliseconds")],
+  ["typing#ui.lagging#max_value", metricInfo("Longest UI-thread lag between the first and the last keystroke of the typing run; 0 when no lag reached 100 ms.", "milliseconds")],
 
   // IJent — File Watcher (AI Agent)
   [

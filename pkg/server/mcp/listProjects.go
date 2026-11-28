@@ -9,14 +9,20 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+const listProjectsDescription = "List the projects (tests) that produced data in the lookback window, over every table unless database/table " +
+	"narrow it. Use project_contains to find a project by a part of its name, case-insensitive (e.g. \"findUsages\") — a guessed full name " +
+	"usually matches nothing; project_pattern takes a SQL LIKE pattern. An empty answer suggests projects with a similar name. " +
+	"Each row is tagged with database/table. To find the sibling tests of a regression use compare_siblings instead."
+
 type listProjectsInput struct {
-	Branch         string `json:"branch,omitempty"          jsonschema:"Branch filter (default: master)"`
-	Machine        string `json:"machine,omitempty"         jsonschema:"Optional machine LIKE pattern"`
-	ProjectPattern string `json:"project_pattern,omitempty" jsonschema:"Optional SQL LIKE pattern to narrow project names"`
-	Database       string `json:"database,omitempty"        jsonschema:"Optional database to restrict the scan to"`
-	Table          string `json:"table,omitempty"           jsonschema:"Optional table to restrict the scan to"`
-	Days           int    `json:"days,omitempty"            jsonschema:"Lookback window in days (default 30, max 365)"`
-	Limit          int    `json:"limit,omitempty"           jsonschema:"Max number of (database, table, project) tuples to return (default 500, max 5000)"`
+	Branch          string `json:"branch,omitempty"           jsonschema:"Branch filter (default: master)"`
+	Machine         string `json:"machine,omitempty"          jsonschema:"Optional machine LIKE pattern"`
+	ProjectContains string `json:"project_contains,omitempty" jsonschema:"Optional text the project name must contain, case-insensitive. The easy way to find a project when the exact name is unknown."`
+	ProjectPattern  string `json:"project_pattern,omitempty"  jsonschema:"Optional SQL LIKE pattern to narrow project names, e.g. 'intellij_commit/findUsages/%'"`
+	Database        string `json:"database,omitempty"         jsonschema:"Optional database to restrict the scan to"`
+	Table           string `json:"table,omitempty"            jsonschema:"Optional table to restrict the scan to"`
+	Days            int    `json:"days,omitempty"             jsonschema:"Lookback window in days (default 30, max 365)"`
+	Limit           int    `json:"limit,omitempty"            jsonschema:"Max number of (database, table, project) tuples to return (default 500, max 5000); the answer is also cut at about 20 KB"`
 }
 
 type projectRow struct {
@@ -52,6 +58,10 @@ func (s *service) listProjects(ctx context.Context, _ *sdk.CallToolRequest, in l
 			sb.WriteString(" and project like ?")
 			args = append(args, in.ProjectPattern)
 		}
+		if in.ProjectContains != "" {
+			sb.WriteString(" and positionCaseInsensitive(project, ?) > 0")
+			args = append(args, in.ProjectContains)
+		}
 		return sb.String(), args
 	}
 
@@ -66,10 +76,15 @@ func (s *service) listProjects(ctx context.Context, _ *sdk.CallToolRequest, in l
 	defer rows.Close()
 
 	out := listProjectsOutput{Rows: make([]projectRow, 0, 64)}
+	bytes, sizeCut := 0, false
 	for rows.Next() {
 		var r projectRow
 		if err := rows.Scan(&r.Database, &r.Table, &r.Project); err != nil {
 			return nil, listProjectsOutput{}, fmt.Errorf("scan: %w", err)
+		}
+		if bytes += 40 + len(r.Database) + len(r.Table) + len(r.Project); bytes > rowsByteBudget {
+			sizeCut = true
+			break
 		}
 		out.Rows = append(out.Rows, r)
 	}
@@ -82,12 +97,22 @@ func (s *service) listProjects(ctx context.Context, _ *sdk.CallToolRequest, in l
 		if in.ProjectPattern != "" {
 			filters = append(filters, fmt.Sprintf("project_pattern=%q", in.ProjectPattern))
 		}
+		if in.ProjectContains != "" {
+			filters = append(filters, fmt.Sprintf("project_contains=%q", in.ProjectContains))
+		}
 		if in.Machine != "" {
 			filters = append(filters, fmt.Sprintf("machine=%q", in.Machine))
 		}
 		out.Notes = append(out.Notes, noRowsNote("project", filters, tables))
+		if guess := cmp.Or(in.ProjectContains, in.ProjectPattern); guess != "" {
+			if similar := s.similarProjects(ctx, tables, guess, timeWindow{days: days}); len(similar) > 0 {
+				out.Notes = append(out.Notes, "projects with a similar name (any branch and machine): "+quoteJoin(similar))
+			}
+		}
 	}
-	if note := truncatedNote(out.Count, limit); note != "" {
+	if sizeCut {
+		out.Notes = append(out.Notes, fmt.Sprintf("TRUNCATED at %d rows to keep the answer small; more projects match. Narrow the list with project_contains, database or table.", out.Count))
+	} else if note := truncatedNote(out.Count, limit); note != "" {
 		out.Notes = append(out.Notes, note)
 	}
 	return nil, out, nil

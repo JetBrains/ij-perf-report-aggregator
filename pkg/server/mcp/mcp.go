@@ -87,6 +87,7 @@ type tableRef struct {
 	HasInstallerID     bool   `json:"-"`
 	HasBuildComponents bool   `json:"-"`
 	HasMode            bool   `json:"-"`
+	HasBuildType       bool   `json:"-"`
 }
 
 func newService(db chConn) *service {
@@ -98,29 +99,21 @@ func (s *service) buildServer() *sdk.Server {
 		Name:    "ij-perf-report-aggregator",
 		Version: "v1.0.0",
 	}, nil)
+	s.addStepTools(server)
 
 	sdk.AddTool(server, &sdk.Tool{
-		Name: "search_metric_names",
-		Description: "Search distinct metric names recorded for the given project across every known table. " +
-			"project is required; database/table/branch/machine/name_pattern are optional further filters. " +
-			"Each result row is tagged with its source database and table.",
+		Name:        "search_metric_names",
+		Description: searchMetricNamesDescription,
 	}, s.searchMetricNames)
 
 	sdk.AddTool(server, &sdk.Tool{
-		Name: "search_metric_values",
-		Description: "Fetch metric values for a given project and metric_name, newest first. " +
-			"database/table are optional — when omitted the server scans every table tagged with measures " +
-			"and returns rows from whichever ones contain the data. Each row is tagged with its source. " +
-			"Rows are capped by limit and ordered newest-first, so on a busy project a large days window " +
-			"collapses to the most recent few days: check the covered field, and pass aggregate=\"daily\" " +
-			"(one row per day with build count, median, min, max) whenever you need a trend, a baseline, " +
-			"or to tell a real level shift from noise.",
+		Name:        "search_metric_values",
+		Description: searchMetricValuesDescription,
 	}, s.searchMetricValues)
 
 	sdk.AddTool(server, &sdk.Tool{
-		Name: "list_projects",
-		Description: "List distinct projects that produced data in the lookback window. " +
-			"All filters are optional. Each row is tagged with database/table so callers can pick the right one.",
+		Name:        "list_projects",
+		Description: listProjectsDescription,
 	}, s.listProjects)
 
 	sdk.AddTool(server, &sdk.Tool{
@@ -129,12 +122,8 @@ func (s *service) buildServer() *sdk.Server {
 	}, s.listTablesTool)
 
 	sdk.AddTool(server, &sdk.Tool{
-		Name: "get_build",
-		Description: "Look up a TeamCity build by its tc_build_id. Returns build-level metadata at the response root " +
-			"(branch, build_time, machine, teamcity_url, first_commit, last_commit, build_number, " +
-			"tc_installer_build_id) and the list of distinct (database, table, project) tuples this build produced " +
-			"data for. build_number matches FUS product_build and is empty for Dev Server runs. " +
-			"Use search_metric_values afterwards to fetch actual measurements for any project of interest.",
+		Name:        "get_build",
+		Description: getBuildDescription,
 	}, s.getBuild)
 
 	sdk.AddTool(server, &sdk.Tool{
@@ -179,10 +168,11 @@ func (s *service) listTables(ctx context.Context) ([]tableRef, error) {
 		       sum(name = 'build_time') > 0 as has_build_time,
 		       sum(name = 'tc_installer_build_id') > 0 as has_installer_id,
 		       sum(name in ('build_c1', 'build_c2', 'build_c3')) = 3 as has_build_components,
-		       sum(name = 'mode') > 0 as has_mode
+		       sum(name = 'mode') > 0 as has_mode,
+		       sum(name = 'tc_build_type') > 0 as has_build_type
 		from system.columns
 		where name in ('measures.name', 'project', 'build_time', 'tc_installer_build_id',
-		               'build_c1', 'build_c2', 'build_c3', 'mode')
+		               'build_c1', 'build_c2', 'build_c3', 'mode', 'tc_build_type')
 		group by database, table
 		having sum(name = 'measures.name') > 0 and sum(name = 'project') > 0
 		order by database, table
@@ -195,7 +185,7 @@ func (s *service) listTables(ctx context.Context) ([]tableRef, error) {
 	out := make([]tableRef, 0, 64)
 	for rows.Next() {
 		var r tableRef
-		if err := rows.Scan(&r.Database, &r.Table, &r.HasBuildTime, &r.HasInstallerID, &r.HasBuildComponents, &r.HasMode); err != nil {
+		if err := rows.Scan(&r.Database, &r.Table, &r.HasBuildTime, &r.HasInstallerID, &r.HasBuildComponents, &r.HasMode, &r.HasBuildType); err != nil {
 			return nil, fmt.Errorf("scan: %w", err)
 		}
 		// Tools interpolate r.Database/r.Table directly into SQL. Drop anything that

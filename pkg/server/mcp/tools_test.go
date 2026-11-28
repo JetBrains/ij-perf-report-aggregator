@@ -66,17 +66,39 @@ func joinNotes(notes []string) string {
 	return strings.Join(notes, " | ")
 }
 
-// noCommitsBuildRow is a get_build union row with no build components and no installer commits,
-// so the fallback installer lookup runs. Fields per getBuild SQL:
-// db_name, table_name, project_name, branch_name, machine_name, bld_time,
-// bc1, bc2, bc3, inst_id, installer_changes
-func noCommitsBuildRow(database, table, buildTime string, installerID uint32) []any {
-	return []any{database, table, "kotlin-proj", "master", "linux", buildTime, uint16(0), uint16(0), uint16(0), installerID, []string{}}
+// buildMetaRow is a get_build metadata row of a build without build components. Fields per
+// buildMetadataCols: db_name, table_name, build_id, branch_name, bld_time, gen_time, machine_name,
+// machine_names, mode_names, build_types, bc1, bc2, bc3, inst_id, project_count.
+func buildMetaRow(database, table string, buildID uint32, buildTime string, installerID uint32) []any {
+	return []any{
+		database, table, buildID, "master", buildTime, buildTime, "linux",
+		[]string{"linux"},
+		[]string{""},
+		[]string{},
+		uint16(0), uint16(0), uint16(0), installerID, uint32(1),
+	}
+}
+
+// commitsRow is a row of the installer lookup: id, number of commits, and the list read (both ends, or all of it).
+func commitsRow(id uint32, changes ...string) []any {
+	return []any{id, uint32(len(changes)), changes}
+}
+
+// valueRow is a per-build search_metric_values row. Fields per the raw query: db_name, table_name, stamp,
+// build_id, value, bc1, bc2, bc3, inst_id, machine_name, mode_name, build_type, total.
+func valueRow(database, table, genTime string, buildID uint32, value float64, machine, mode, buildType string, total uint64) []any {
+	return []any{database, table, genTime, buildID, value, uint16(0), uint16(0), uint16(0), uint32(0), machine, mode, buildType, total}
 }
 
 // devServerValueRow is a perfintDev.ide search_metric_values row without build components (a Dev Server build).
-func devServerValueRow(genTime string, buildID uint32, value float64) []any {
-	return []any{"perfintDev", "ide", genTime, buildID, value, uint16(0), uint16(0), uint16(0), uint32(0)}
+// total is the number of rows the query matched before limit.
+func devServerValueRow(genTime string, buildID uint32, value float64, total uint64) []any {
+	return valueRow("perfintDev", "ide", genTime, buildID, value, "", "", "", total)
+}
+
+// dailyRow is an aggregate=daily row: db_name, table_name, machine_group, mode_group, day, builds, med, lo, hi, total.
+func dailyRow(group, mode, day string, builds uint32, median, lo, hi float64, total uint64) []any {
+	return []any{"perfintDev", "ide", group, mode, day, builds, median, lo, hi, total}
 }
 
 // --- list_projects -------------------------------------------------------------------
@@ -203,10 +225,10 @@ func TestSearchMetricValues_GroupsByDatabaseTable(t *testing.T) {
 	// Rows arrive ordered by gen_time desc; groups are formed in arrival order.
 	cs := newTestClient(t, []tableRef{devIde, devKotlin}, fakeQueryResult{
 		rows: [][]any{
-			{"perfintDev", "ide", "2026-05-01 10:00:00", uint32(1001), 12.5, uint16(261), uint16(27258), uint16(48), uint32(777)},
-			{"perfintDev", "ide", "2026-05-01 09:00:00", uint32(1000), 12.0, uint16(261), uint16(27258), uint16(48), uint32(777)},
+			{"perfintDev", "ide", "2026-05-01 10:00:00", uint32(1001), 12.5, uint16(261), uint16(27258), uint16(48), uint32(777), "", "", "", uint64(3)},
+			{"perfintDev", "ide", "2026-05-01 09:00:00", uint32(1000), 12.0, uint16(261), uint16(27258), uint16(48), uint32(777), "", "", "", uint64(3)},
 			// Dev Server row: no build components.
-			{"perfintDev", "kotlin", "2026-05-01 08:00:00", uint32(999), 33.1, uint16(0), uint16(0), uint16(0), uint32(0)},
+			valueRow("perfintDev", "kotlin", "2026-05-01 08:00:00", 999, 33.1, "", "", "", 3),
 		},
 	})
 
@@ -257,32 +279,50 @@ func TestGetBuild_HappyPath_WithInstallerCommits(t *testing.T) {
 
 	const newestSHA = "22596363b3de40b06f981fb85d82312e8c0ed511"
 	const oldestSHA = "0123456789abcdef0123456789abcdef01234567"
-	newestEnc := encodeSHA1(t, newestSHA)
-	oldestEnc := encodeSHA1(t, oldestSHA)
 
-	// Rows from the union; fields as in noCommitsBuildRow.
-	cs := newTestClient(t, []tableRef{{Database: "perfintDev", Table: "ide", HasBuildTime: true, HasInstallerID: true, HasBuildComponents: true}}, fakeQueryResult{
-		rows: [][]any{
-			{"perfintDev", "ide", "kotlin", "master", "linux-hetzner-1", "2026-05-01 10:00:00", uint16(261), uint16(27258), uint16(48), uint32(777), []string{newestEnc, oldestEnc}},
-			// duplicate (db,table,project) — should be deduped.
-			{"perfintDev", "ide", "kotlin", "master", "linux-hetzner-1", "2026-05-01 09:30:00", uint16(261), uint16(27258), uint16(48), uint32(777), []string{newestEnc, oldestEnc}},
-			{"perfintDev", "ide", "spring", "master", "linux-hetzner-1", "2026-05-01 09:00:00", uint16(261), uint16(27258), uint16(48), uint32(777), []string{}},
+	ide := tableRef{Database: "perfintDev", Table: "ide", HasBuildTime: true, HasInstallerID: true, HasBuildComponents: true, HasMode: true, HasBuildType: true}
+	cs := newTestClient(t, []tableRef{ide},
+		fakeQueryResult{
+			rows: [][]any{{
+				"perfintDev", "ide", uint32(12345), "master", "2026-05-01 10:00:00", "2026-05-01 10:05:00",
+				"intellij-linux-hw-hetzner-agent-1",
+				[]string{"intellij-linux-hw-hetzner-agent-1"},
+				[]string{""},
+				[]string{"ijplatform_master_PerfTests"},
+				uint16(261), uint16(27258), uint16(48), uint32(777), uint32(2),
+			}},
+			verify: func(sql string, _ []any) error {
+				for _, want := range []string{"group by tc_build_id", "tc_build_id in ?", "uniqExact(project)"} {
+					if !strings.Contains(sql, want) {
+						return fmt.Errorf("metadata sql missing %q: %s", want, sql)
+					}
+				}
+				if strings.Contains(sql, ".installer") {
+					return errors.New("the metadata query must not read commit arrays")
+				}
+				return nil
+			},
 		},
-	})
+		// The commits are stored under the installer the build tested: both ends of its change list.
+		fakeQueryResult{rows: [][]any{{uint32(777), uint32(40), []string{encodeSHA1(t, newestSHA), encodeSHA1(t, oldestSHA)}}}},
+	)
 
 	var out getBuildOutput
 	callToolOK(t, cs, "get_build", map[string]any{"tc_build_id": 12345}, &out)
 	if out.BuildID != 12345 {
 		t.Errorf("BuildID = %d", out.BuildID)
 	}
-	if out.Branch != "master" || out.Machine != "linux-hetzner-1" {
+	if out.Branch != "master" || out.Machine != "intellij-linux-hw-hetzner-agent-1" || out.BuildTime != "2026-05-01 10:00:00" {
 		t.Errorf("metadata: %+v", out)
+	}
+	if out.MachineGroup != "linux-blade-hetzner" || out.OS != "Linux" || out.Mode != "default" || out.BuildType != "ijplatform_master_PerfTests" {
+		t.Errorf("lane of the build: group=%q os=%q mode=%q build_type=%q", out.MachineGroup, out.OS, out.Mode, out.BuildType)
 	}
 	if !strings.HasPrefix(out.TeamCityURL, teamCityBaseURL) || !strings.Contains(out.TeamCityURL, "12345") {
 		t.Errorf("teamcity_url = %q", out.TeamCityURL)
 	}
-	if out.FirstCommit != oldestSHA[:shortCommitLen] || out.LastCommit != newestSHA[:shortCommitLen] {
-		t.Errorf("commits: first=%q last=%q", out.FirstCommit, out.LastCommit)
+	if out.FirstCommit != oldestSHA[:shortCommitLen] || out.LastCommit != newestSHA[:shortCommitLen] || out.Commits != 40 {
+		t.Errorf("commits: first=%q last=%q count=%d", out.FirstCommit, out.LastCommit, out.Commits)
 	}
 	if out.BuildNumber != "261.27258.48" {
 		t.Errorf("build_number = %q, want 261.27258.48", out.BuildNumber)
@@ -290,11 +330,136 @@ func TestGetBuild_HappyPath_WithInstallerCommits(t *testing.T) {
 	if out.InstallerBuildID != 777 {
 		t.Errorf("tc_installer_build_id = %d, want 777", out.InstallerBuildID)
 	}
-	if out.Count != 2 {
-		t.Errorf("count = %d, want 2 (kotlin + spring, dedup of duplicate kotlin row)", out.Count)
+	if out.ProjectCount != 2 {
+		t.Errorf("project_count = %d, want 2", out.ProjectCount)
 	}
-	if len(out.Projects) != 2 {
-		t.Fatalf("projects = %d", len(out.Projects))
+	// The project list is what made one build cost tens of kilobytes: it is opt-in now.
+	if len(out.Projects) != 0 || out.Count != 0 || len(out.Machines) != 0 || len(out.Builds) != 0 {
+		t.Errorf("default answer must be compact: %+v", out)
+	}
+}
+
+func TestGetBuild_ProjectsOnRequest(t *testing.T) {
+	t.Parallel()
+	cs := newTestClient(t, []tableRef{devKotlin},
+		fakeQueryResult{rows: [][]any{buildMetaRow("perfintDev", "kotlin", 999, "2026-05-01 10:00:00", 0)}},
+		fakeQueryResult{rows: [][]any{commitsRow(999, "newest-commit", "oldest-commit")}},
+		fakeQueryResult{
+			rows: [][]any{
+				{"perfintDev", "kotlin", uint32(999), "kotlin/completion"},
+				{"perfintDev", "kotlin", uint32(999), "kotlin/highlight"},
+			},
+			verify: func(sql string, args []any) error {
+				if !strings.Contains(sql, "positionCaseInsensitive(project, ?) > 0") || !slices.Contains(args, "kotlin/") {
+					return errors.New("expected the project_contains filter")
+				}
+				return nil
+			},
+		},
+	)
+
+	var out getBuildOutput
+	callToolOK(t, cs, "get_build", map[string]any{"tc_build_id": 999, "include_projects": true, "project_contains": "kotlin/"}, &out)
+	if out.Count != 2 || len(out.Projects) != 2 || out.Projects[1].Project != "kotlin/highlight" {
+		t.Errorf("projects: %+v", out.Projects)
+	}
+}
+
+func TestGetBuild_ProjectListIsCapped(t *testing.T) {
+	t.Parallel()
+	projects := make([][]any, 0, maxBuildProjects+1)
+	for i := range maxBuildProjects + 1 {
+		projects = append(projects, []any{"perfintDev", "kotlin", uint32(999), fmt.Sprintf("project-%03d", i)})
+	}
+	cs := newTestClient(t, []tableRef{devKotlin},
+		fakeQueryResult{rows: [][]any{buildMetaRow("perfintDev", "kotlin", 999, "2026-05-01 10:00:00", 0)}},
+		fakeQueryResult{rows: [][]any{commitsRow(999, "newest-commit", "oldest-commit")}},
+		fakeQueryResult{rows: projects},
+	)
+
+	var out getBuildOutput
+	callToolOK(t, cs, "get_build", map[string]any{"tc_build_id": 999, "include_projects": true}, &out)
+	if len(out.Projects) != maxBuildProjects {
+		t.Errorf("projects = %d, want the cap %d", len(out.Projects), maxBuildProjects)
+	}
+	if notes := joinNotes(out.Notes); !strings.Contains(notes, "TRUNCATED") || !strings.Contains(notes, "project_contains") {
+		t.Errorf("a cut project list must say so and name the way out, got %q", notes)
+	}
+}
+
+func TestGetBuild_SeveralBuildsInOneCall(t *testing.T) {
+	t.Parallel()
+	cs := newTestClient(t, []tableRef{devKotlin},
+		fakeQueryResult{
+			rows: [][]any{
+				buildMetaRow("perfintDev", "kotlin", 1001, "2026-05-01 10:00:00", 0),
+				buildMetaRow("perfintDev", "kotlin", 1002, "2026-05-02 10:00:00", 0),
+			},
+			verify: func(sql string, args []any) error {
+				if !slices.ContainsFunc(args, func(a any) bool {
+					ids, ok := a.([]uint32)
+					return ok && slices.Equal(ids, []uint32{1002, 1001, 4242})
+				}) {
+					return fmt.Errorf("expected all build ids in one query, got %v", args)
+				}
+				if !strings.Contains(sql, "and project = ?") || !slices.Contains(args, "kotlin/completion") {
+					return errors.New("expected the project filter")
+				}
+				return nil
+			},
+		},
+		fakeQueryResult{rows: [][]any{commitsRow(1001, "head-1001", "tail-1001"), commitsRow(1002, "head-1002", "tail-1002")}},
+	)
+
+	var out getBuildOutput
+	callToolOK(t, cs, "get_build", map[string]any{"tc_build_ids": []int{1002, 1001, 4242}, "project": "kotlin/completion"}, &out)
+	if len(out.Builds) != 2 || out.Builds[0].BuildID != 1002 || out.Builds[1].BuildID != 1001 {
+		t.Fatalf("builds must come back in the order asked: %+v", out.Builds)
+	}
+	if out.Builds[0].LastCommit != "head-1002" || out.Builds[1].FirstCommit != "tail-1001" || out.Builds[0].BuildTime != "2026-05-02 10:00:00" {
+		t.Errorf("per-build metadata mixed up: %+v", out.Builds)
+	}
+	if out.BuildID != 0 || out.Branch != "" {
+		t.Errorf("root fields must be absent for several builds: %+v", out.buildInfo)
+	}
+	if out.Builds[0].ProjectCount != 0 || out.Builds[1].ProjectCount != 0 {
+		t.Errorf("project_count must be absent with a project filter, which would make it 1: %+v", out.Builds)
+	}
+	if !strings.Contains(joinNotes(out.Notes), "no data for tc_build_id=4242") {
+		t.Errorf("a build that was not found must be named, got %v", out.Notes)
+	}
+}
+
+func TestGetBuild_SingleIDAndListCombine(t *testing.T) {
+	t.Parallel()
+	cs := newTestClient(t, []tableRef{devKotlin},
+		fakeQueryResult{rows: [][]any{
+			buildMetaRow("perfintDev", "kotlin", 1001, "2026-05-01 10:00:00", 0),
+			buildMetaRow("perfintDev", "kotlin", 1002, "2026-05-02 10:00:00", 0),
+		}},
+		fakeQueryResult{rows: [][]any{commitsRow(1001, "head-1001", "tail-1001"), commitsRow(1002, "head-1002", "tail-1002")}},
+	)
+
+	var out getBuildOutput
+	callToolOK(t, cs, "get_build", map[string]any{"tc_build_id": 1001, "tc_build_ids": []int{1002, 1001}}, &out)
+	if len(out.Builds) != 2 || out.Builds[0].BuildID != 1001 {
+		t.Errorf("tc_build_id and tc_build_ids must merge without duplicates: %+v", out.Builds)
+	}
+}
+
+func TestGetBuild_MultiMachineBuildListsItsMachines(t *testing.T) {
+	t.Parallel()
+	row := buildMetaRow("perfintDev", "kotlin", 999, "2026-05-01 10:00:00", 0)
+	row[7] = []string{"intellij-linux-hw-hetzner-agent-1", "intellij-linux-hw-hetzner-agent-2"}
+	cs := newTestClient(t, []tableRef{devKotlin},
+		fakeQueryResult{rows: [][]any{row}},
+		fakeQueryResult{rows: [][]any{commitsRow(999, "head-999", "tail-999")}},
+	)
+
+	var out getBuildOutput
+	callToolOK(t, cs, "get_build", map[string]any{"tc_build_id": 999}, &out)
+	if len(out.Machines) != 2 {
+		t.Errorf("a build that reported from two agents must list both, got %v", out.Machines)
 	}
 }
 
@@ -304,12 +469,18 @@ func TestGetBuild_InstallerFallback(t *testing.T) {
 	const fallbackSHA = "abcdef1234567890abcdef1234567890abcdef12"
 	fallbackEnc := encodeSHA1(t, fallbackSHA)
 
-	// Note HasInstallerID=false so the SQL doesn't try to join installer in the union.
+	// Note HasInstallerID=false: the build links no installer, so its commits are stored under its own id.
 	cs := newTestClient(t, []tableRef{devKotlin},
-		// First call: union query returns one row but with no installer_changes (table has no installer column).
-		fakeQueryResult{rows: [][]any{noCommitsBuildRow("perfintDev", "kotlin", "2026-05-01 10:00:00", 0)}},
-		// Second call: the fallback `select ... from perfintDev.installer where id = ?` lookup.
-		fakeQueryResult{rows: [][]any{{[]string{fallbackEnc}}}},
+		fakeQueryResult{rows: [][]any{buildMetaRow("perfintDev", "kotlin", 999, "2026-05-01 10:00:00", 0)}},
+		fakeQueryResult{
+			rows: [][]any{commitsRow(999, fallbackEnc, fallbackEnc)},
+			verify: func(sql string, _ []any) error {
+				if !strings.Contains(sql, "from perfintDev.installer where id in ?") {
+					return fmt.Errorf("expected the installer lookup, got %s", sql)
+				}
+				return nil
+			},
+		},
 	)
 
 	var out getBuildOutput
@@ -343,9 +514,9 @@ func TestGetBuild_UnknownBuildIsError(t *testing.T) {
 func TestGetBuild_FailedCommitLookupIsReportedNotSwallowed(t *testing.T) {
 	t.Parallel()
 	cs := newTestClient(t, []tableRef{devKotlin},
-		// A row with no installer commits, so the fallback lookup runs...
-		fakeQueryResult{rows: [][]any{noCommitsBuildRow("perfintDev", "kotlin", "2026-05-01 10:00:00", 0)}},
-		// ...and fails. That must not read as "this build has no commits".
+		// The build is found...
+		fakeQueryResult{rows: [][]any{buildMetaRow("perfintDev", "kotlin", 999, "2026-05-01 10:00:00", 0)}},
+		// ...and the commit lookup fails. That must not read as "this build has no commits".
 		fakeQueryResult{queryErr: errors.New("clickhouse: table installer doesn't exist")},
 	)
 
@@ -363,11 +534,11 @@ func TestGetBuild_FallbackFailureBeforeSuccessDoesNotLeaveWarning(t *testing.T) 
 	t.Parallel()
 	cs := newTestClient(t, []tableRef{devKotlin, {Database: "perfint", Table: "kotlin"}},
 		fakeQueryResult{rows: [][]any{
-			noCommitsBuildRow("perfintDev", "kotlin", "2026-05-01 10:00:00", 0),
-			noCommitsBuildRow("perfint", "kotlin", "2026-05-01 09:00:00", 0),
+			buildMetaRow("perfintDev", "kotlin", 999, "2026-05-01 10:00:00", 0),
+			buildMetaRow("perfint", "kotlin", 999, "2026-05-01 09:00:00", 0),
 		}},
 		fakeQueryResult{queryErr: errors.New("installer lookup failed")},
-		fakeQueryResult{rows: [][]any{{[]string{"newest-commit", "oldest-commit"}}}},
+		fakeQueryResult{rows: [][]any{commitsRow(999, "newest-commit", "oldest-commit")}},
 	)
 
 	var out getBuildOutput
@@ -383,7 +554,7 @@ func TestGetBuild_FallbackFailureBeforeSuccessDoesNotLeaveWarning(t *testing.T) 
 func TestGetBuild_LinkedInstallerWithoutCommitsIsNoted(t *testing.T) {
 	t.Parallel()
 	cs := newTestClient(t, []tableRef{{Database: "perfintDev", Table: "ide", HasInstallerID: true}},
-		fakeQueryResult{rows: [][]any{noCommitsBuildRow("perfintDev", "ide", "2026-05-01 10:00:00", 777)}},
+		fakeQueryResult{rows: [][]any{buildMetaRow("perfintDev", "ide", 999, "2026-05-01 10:00:00", 777)}},
 		fakeQueryResult{rows: [][]any{}},
 	)
 
@@ -401,8 +572,8 @@ func TestGetBuild_LinkedInstallerWithoutCommitsIsNoted(t *testing.T) {
 func TestGetBuild_NoInstallerIsNoted(t *testing.T) {
 	t.Parallel()
 	cs := newTestClient(t, []tableRef{devKotlin},
-		fakeQueryResult{rows: [][]any{noCommitsBuildRow("perfintDev", "kotlin", "2026-05-01 10:00:00", 0)}},
-		// The fallback finds no installer row: legitimately absent, but the caller must still be told.
+		fakeQueryResult{rows: [][]any{buildMetaRow("perfintDev", "kotlin", 999, "2026-05-01 10:00:00", 0)}},
+		// The lookup finds no installer row: legitimately absent, but the caller must still be told.
 		fakeQueryResult{rows: [][]any{}},
 	)
 
@@ -513,7 +684,7 @@ func TestSearchMetricValues_NoModeFilterByDefault(t *testing.T) {
 
 func TestSearchMetricValues_LimitHitIsNoted(t *testing.T) {
 	t.Parallel()
-	cs := newTestClient(t, []tableRef{devIde}, fakeQueryResult{rows: [][]any{devServerValueRow("2026-05-01 10:00:00", 1001, 12.5)}})
+	cs := newTestClient(t, []tableRef{devIde}, fakeQueryResult{rows: [][]any{devServerValueRow("2026-05-01 10:00:00", 1001, 12.5, 7)}})
 
 	var out searchMetricValuesOutput
 	callTool(t, cs, "search_metric_values", map[string]any{
@@ -533,9 +704,9 @@ func TestSearchMetricValues_TruncatedWindowNamesWhatIsMissing(t *testing.T) {
 	t.Parallel()
 	cs := newTestClient(t, []tableRef{devIde}, fakeQueryResult{
 		rows: [][]any{
-			devServerValueRow("2026-09-09 03:50:53", 1002, 121.0),
-			devServerValueRow("2026-09-07 10:00:00", 1001, 378.0),
-			devServerValueRow("2026-09-03 20:44:26", 1000, 96.0),
+			devServerValueRow("2026-09-09 03:50:53", 1002, 121.0, 2500),
+			devServerValueRow("2026-09-07 10:00:00", 1001, 378.0, 2500),
+			devServerValueRow("2026-09-03 20:44:26", 1000, 96.0, 2500),
 		},
 	})
 
@@ -551,7 +722,7 @@ func TestSearchMetricValues_TruncatedWindowNamesWhatIsMissing(t *testing.T) {
 		t.Errorf("covered = %q, want %q", out.Covered, want)
 	}
 	notes := joinNotes(out.Notes)
-	for _, want := range []string{"TRUNCATED at limit=3", "2026-09-03..2026-09-09", "older data exists", `aggregate="daily"`} {
+	for _, want := range []string{"TRUNCATED at limit=3", "3 of 2500 matching rows", "2026-09-03..2026-09-09", "older data exists", `aggregate="daily"`} {
 		if !strings.Contains(notes, want) {
 			t.Errorf("truncation note missing %q, got %v", want, out.Notes)
 		}
@@ -562,8 +733,8 @@ func TestSearchMetricValues_UntruncatedAnswerStillReportsItsSpan(t *testing.T) {
 	t.Parallel()
 	cs := newTestClient(t, []tableRef{devIde}, fakeQueryResult{
 		rows: [][]any{
-			devServerValueRow("2026-09-09 03:50:53", 1001, 121.0),
-			devServerValueRow("2026-09-08 03:50:53", 1000, 378.0),
+			devServerValueRow("2026-09-09 03:50:53", 1001, 121.0, 2),
+			devServerValueRow("2026-09-08 03:50:53", 1000, 378.0, 2),
 		},
 	})
 
@@ -593,8 +764,8 @@ func TestSearchMetricValues_FullWindowIsNotReportedAsOverflow(t *testing.T) {
 	t.Parallel()
 	cs := newTestClient(t, []tableRef{devIde}, fakeQueryResult{
 		rows: [][]any{
-			{"perfintDev", "ide", "2026-09-09", uint32(5), 378.0, 121.0, 483.0},
-			{"perfintDev", "ide", "2026-07-11", uint32(9), 221.0, 215.0, 543.0},
+			dailyRow("", "", "2026-09-09", 5, 378.0, 121.0, 483.0, 2),
+			dailyRow("", "", "2026-07-11", 9, 221.0, 215.0, 543.0, 2),
 		},
 	})
 
@@ -615,7 +786,7 @@ func TestSearchMetricValues_DailyAggregate(t *testing.T) {
 	t.Parallel()
 	cs := newTestClient(t, []tableRef{devIde}, fakeQueryResult{
 		verify: func(sql string, _ []any) error {
-			for _, want := range []string{"toDate(gen_time)", "quantileExact(0.5)(value)", "select distinct", "group by db_name, table_name, day"} {
+			for _, want := range []string{"toDate(gen_time)", "quantileExact(0.5)(value)", "select distinct", "group by db_name, table_name, machine_group, mode_group, day"} {
 				if !strings.Contains(sql, want) {
 					return fmt.Errorf("daily sql missing %q: %s", want, sql)
 				}
@@ -623,9 +794,9 @@ func TestSearchMetricValues_DailyAggregate(t *testing.T) {
 			return nil
 		},
 		rows: [][]any{
-			{"perfintDev", "ide", "2026-08-28", uint32(19), 418.0, 72.0, 631.0},
-			{"perfintDev", "ide", "2026-08-27", uint32(19), 351.0, 99.0, 704.0},
-			{"perfintDev", "ide", "2026-08-26", uint32(19), 116.0, 91.0, 725.0},
+			dailyRow("", "", "2026-08-28", 19, 418.0, 72.0, 631.0, 3),
+			dailyRow("", "", "2026-08-27", 19, 351.0, 99.0, 704.0, 3),
+			dailyRow("", "", "2026-08-26", 19, 116.0, 91.0, 725.0, 3),
 		},
 	})
 
@@ -718,8 +889,8 @@ func TestListTables_RefreshesAfterTTL(t *testing.T) {
 	db := &fakeDriver{}
 	db.push(fakeQueryResult{
 		rows: [][]any{
-			{"perfintDev", "ide", true, true, true, true},
-			{"perfintDev", "kotlin", false, false, false, false},
+			{"perfintDev", "ide", true, true, true, true, true},
+			{"perfintDev", "kotlin", false, false, false, false, false},
 		},
 	})
 
@@ -732,7 +903,8 @@ func TestListTables_RefreshesAfterTTL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("listTables: %v", err)
 	}
-	if len(got) != 2 || got[0].Table != "ide" || !got[0].HasInstallerID || !got[0].HasBuildComponents || !got[0].HasMode || got[1].HasMode {
+	if len(got) != 2 || got[0].Table != "ide" || !got[0].HasInstallerID || !got[0].HasBuildComponents || !got[0].HasMode || got[1].HasMode ||
+		!got[0].HasBuildType || got[1].HasBuildType {
 		t.Errorf("refreshed result wrong: %+v", got)
 	}
 	if len(db.calls) != 1 {

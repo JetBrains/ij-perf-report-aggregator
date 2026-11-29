@@ -31,6 +31,7 @@ import GroupProjectsChart from "../charts/GroupProjectsChart.vue"
 import DashboardPage from "../common/DashboardPage.vue"
 import Divider from "../common/Divider.vue"
 import AdditionalMetrics from "./AdditionalMetrics.vue"
+import { jvmCostCharts } from "./jvmCostCharts"
 
 interface ChartDef {
   key: string
@@ -52,6 +53,8 @@ const allProjects = debugProjects
 const debugCharts: ChartDef[] = [
   { key: "launch", label: "Launch Debug", measure: "debugRunConfiguration" },
   { key: "steps", label: "Steps", measure: ["debugStep_into", "debugStep_out", "debugStep_over"] },
+  ...jvmCostCharts("debugSession", "Session", "debugSession"),
+  { key: "liveHeap", label: "Live heap after GC", measure: ["JVM.heapUsageMb/debug/sessionLive", "JVM.heapUsageMb/debug/afterStop"] },
 ]
 
 const allGroups: GroupDef[] = [{ value: "debugActions", title: "Debug Actions", prefix: "Debug", projects: debugProjects, charts: debugCharts }]

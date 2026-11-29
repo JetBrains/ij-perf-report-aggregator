@@ -1,5 +1,5 @@
 /**
- * Charts of the JVM cost of one measured pass: the `<measure>#jvm.*` sub-metrics that the GoLand inspection
+ * Charts of the JVM cost of one measured pass: the `<measure>#jvm.*` sub-metrics that the GoLand
  * performance tests publish for that pass alone (GO-21588), unlike the whole-run `JVM.*` metrics.
  *
  * @param key prefix of the chart keys; must differ between the calls of one group, which renders the charts in one list

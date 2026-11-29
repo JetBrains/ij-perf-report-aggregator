@@ -472,8 +472,14 @@ export const metricsDescription: Map<string, string | MetricInfo> = new Map<stri
 
   ["debugStep_out", metricInfo("Time from invoking Step Out until the debugger pauses again.", "milliseconds")],
   ["debugStep_over", metricInfo("Time from invoking Step Over until the debugger pauses again.", "milliseconds")],
-  ["JVM.heapUsageMb/debug/sessionLive", metricInfo("Used heap after a forced full GC, with the debug session paused at a breakpoint: the live set.", "mebibytes", undefined, "lower")],
-  ["JVM.heapUsageMb/debug/afterStop", metricInfo("Used heap after a forced full GC, after the debug session stops: what the session leaves behind.", "mebibytes", undefined, "lower")],
+  [
+    "JVM.heapUsageMb/debug/sessionLive",
+    metricInfo("Used heap after a forced full GC, with the debug session paused at a breakpoint: the live set.", "mebibytes", undefined, "lower"),
+  ],
+  [
+    "JVM.heapUsageMb/debug/afterStop",
+    metricInfo("Used heap after a forced full GC, after the debug session stops: what the session leaves behind.", "mebibytes", undefined, "lower"),
+  ],
 
   // GoLand — Data Flow Analysis
   ["go.dfa.general.total.time.ms", metricInfo("Total wall-clock time for data flow analysis across all files.", "milliseconds")],

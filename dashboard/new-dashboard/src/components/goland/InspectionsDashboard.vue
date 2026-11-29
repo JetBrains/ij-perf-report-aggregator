@@ -211,6 +211,13 @@ const allGroups: GroupDef[] = [
     ],
     inspectionRuns: { projects: golangciLintGlobalProjects, families: [GOLANGCI_LINT_FAMILY, ...GO_INSPECTION_FAMILIES] },
   },
-  { value: "singleInspections", title: "Single Inspections: Code Style", prefix: "Code Style", projects: singleInspectionProjects, charts: singleInspectionCharts },
+  {
+    value: "singleInspections",
+    title: "Single Inspections: Code Style",
+    prefix: "Code Style",
+    projects: singleInspectionProjects,
+    charts: singleInspectionCharts,
+    jvmCharts: jvmCostCharts("singleInspections", "Code Style", "globalInspections"),
+  },
 ]
 </script>

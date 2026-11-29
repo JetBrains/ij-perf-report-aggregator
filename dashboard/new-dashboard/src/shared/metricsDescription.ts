@@ -402,7 +402,10 @@ export const metricsDescription: Map<string, string | MetricInfo> = new Map<stri
   ["JVM.totalMegabytesAllocated", metricInfo("Total memory allocated across all threads — allocation pressure.", "mebibytes")],
   [
     "JVM.usedHeapMegabytes",
-    metricInfo("Peak heap in use. JVM.maxHeapMegabytes is the configured ceiling; JVM.committedHeapMegabytes is the memory reserved from the OS.", "mebibytes"),
+    metricInfo(
+      "Largest of the once-per-minute used-heap samples of the whole IDE run, garbage included, so it varies with GC timing. JVM.maxHeapMegabytes is the configured ceiling; JVM.committedHeapMegabytes is the memory reserved from the OS.",
+      "mebibytes"
+    ),
   ],
   ["JVM.usedNativeMegabytes", metricInfo("Peak off-heap native memory in use.", "mebibytes")],
   ["JVM.totalDirectByteBuffersMegabytes", metricInfo("Peak memory held by NIO direct byte buffers.", "mebibytes")],

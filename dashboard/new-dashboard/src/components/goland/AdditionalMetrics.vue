@@ -75,13 +75,12 @@ interface ChartDef {
   measure: string
 }
 
-// The cost of the whole run: allocation, CPU, GC, the heap peak, and the heap retained after a full GC.
+// The cost of the whole run: allocation, CPU, GC, and the heap retained after a full GC.
 const runtimeCharts: ChartDef[] = [
   { key: "allocated", label: "Allocated", measure: "JVM.totalMegabytesAllocated" },
   { key: "totalCpu", label: "Total CPU", measure: "JVM.totalCpuTimeMs" },
   { key: "gcCollectionTime", label: "GC collection time", measure: "JVM.GC.collectionTimesMs" },
   { key: "gcCollections", label: "GC collections", measure: "JVM.GC.collections" },
-  { key: "usedHeap", label: "Used heap, peak", measure: "JVM.usedHeapMegabytes" },
   { key: "footprintAfterFullGC", label: "Footprint after full GC", measure: "avgfootprintAfterFullGC" },
 ]
 
@@ -111,6 +110,7 @@ const memoryCharts: ChartDef[] = [
   { key: "ramMinusMappings", label: "RAM minus mappings", measure: "MEM.avgRamMinusFileMappingsMegabytes" },
   { key: "maxHeap", label: "Max heap", measure: "JVM.maxHeapMegabytes" },
   { key: "committedHeap", label: "Committed heap", measure: "JVM.committedHeapMegabytes" },
+  { key: "usedHeap", label: "Used heap, peak", measure: "JVM.usedHeapMegabytes" },
   { key: "heapPeak", label: "Heap used, peak (GC log)", measure: "totalHeapUsedMax" },
   { key: "metaspacePeak", label: "Metaspace peak", measure: "totalPermUsedMax" },
   { key: "nativeUsed", label: "Native used", measure: "JVM.usedNativeMegabytes" },

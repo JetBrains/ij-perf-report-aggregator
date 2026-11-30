@@ -32,5 +32,7 @@ func TestAirSettingWatchesEveryOpenMetric(t *testing.T) {
 	for _, size := range []string{"M", "XL", "XXL"} {
 		assert.True(t, metrics["open."+size+".gestureToTabMs"], "the time from the click to the open tab of %s", size)
 		assert.True(t, metrics["open."+size+".coverRemovedMs"], "the time from the click to the first text of %s", size)
+		assert.True(t, metrics["open."+size+".fullTranscriptMs"], "the time from the click to the full transcript of %s", size)
+		assert.True(t, metrics["open."+size+".fullTranscriptRowsEdtMs"], "the EDT freeze of the full transcript of %s", size)
 	}
 }

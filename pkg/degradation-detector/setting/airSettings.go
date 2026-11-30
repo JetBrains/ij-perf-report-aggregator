@@ -52,6 +52,10 @@ func GenerateAirSettings() []detector.PerformanceSettings {
 		{"open.%s.gestureToTabMs", airTime},
 		{"open.%s.coverRemovedMs", airTime},
 		{"checkpoint.%s.frontend_transcript_rows_applied.elapsedMs", airTime},
+		// After a provisional snapshot of the last entries, the loading cover goes away first. The EDT then renders the full
+		// snapshot and builds the other rows, and the UI does not answer for that time.
+		{"open.%s.fullTranscriptMs", airTime},
+		{"open.%s.fullTranscriptRowsEdtMs", airTime},
 		{"continue.%s.loadAnsweredToPromptMs", airOver(300)},
 		{"answer.%s.streamLagP95Ms", airTime},
 		{"answer.%s.streamEndToSettledMs", airTime},
@@ -83,7 +87,7 @@ func GenerateAirSettings() []detector.PerformanceSettings {
 		}
 	}
 
-	settings := make([]detector.PerformanceSettings, 0, 37)
+	settings := make([]detector.PerformanceSettings, 0, 45)
 	for test, metrics := range metrics {
 		for _, m := range metrics {
 			settings = append(settings, detector.PerformanceSettings{

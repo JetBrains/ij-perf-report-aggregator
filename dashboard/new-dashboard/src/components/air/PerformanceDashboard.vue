@@ -170,6 +170,16 @@ const longSessionGroups: AirGroup[] = [
         "Until the loading cover goes away. The page removes it after the text near the viewport is built and laid out, so the next frame shows the transcript. A removal by the timeout of the page fails the test.",
         "open.%s.coverRemovedMs"
       ),
+      bySize(
+        "Open a session: from the click to the full transcript",
+        "Until the EDT rendered the full snapshot of the session. XL and XXL first get a provisional snapshot of the last entries, and the cover goes away over its rows. The full snapshot and the other rows come after it. M gets the full snapshot at once.",
+        "open.%s.fullTranscriptMs"
+      ),
+      bySize(
+        "Open a session: the EDT freeze of the full transcript",
+        "The longest EDT event that builds the rows of the full snapshot. The UI does not answer for that time. The [AIR_SESSION_RESTORE] frontend transcript rows applied line after the full snapshot.",
+        "open.%s.fullTranscriptRowsEdtMs"
+      ),
     ],
   },
   {
@@ -182,12 +192,12 @@ const longSessionGroups: AirGroup[] = [
       ),
       bySize(
         "Open, frontend: apply the session snapshot to the model",
-        "The work of the frontend on the snapshot of the session before the render. Its render on the EDT takes about 1 ms, and its wait for the EDT is the other work of the open, which the rows chart shows. The [AIR_SESSION_RESTORE] frontend reload applied line.",
+        "The work of the frontend on the first snapshot of the session before the render. On XL and XXL it is the provisional snapshot of the last entries. Its render on the EDT takes about 1 ms, and its wait for the EDT is the other work of the open, which the rows chart shows. The first [AIR_SESSION_RESTORE] frontend reload applied line.",
         "checkpoint.%s.frontend_reload_applied.modelApplyMs"
       ),
       bySize(
         "Open, frontend: build the rows of the transcript",
-        "One EDT event that builds the rows of the messages, the tool calls and the code blocks. The largest freeze of the open. The [AIR_SESSION_RESTORE] frontend transcript rows applied line.",
+        "One EDT event that builds the rows of the first snapshot. On XL and XXL it is the provisional snapshot of the last entries, so the chart shows only those rows. The full transcript chart shows the rows of the full snapshot. The first [AIR_SESSION_RESTORE] frontend transcript rows applied line.",
         "checkpoint.%s.frontend_transcript_rows_applied.elapsedMs"
       ),
       bySize(

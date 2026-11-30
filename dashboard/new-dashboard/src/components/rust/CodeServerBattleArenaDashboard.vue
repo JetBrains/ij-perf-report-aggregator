@@ -142,6 +142,7 @@ const SCENARIOS: Scenario[] = [
 const SERVERS = [
   { id: "rustrover", label: "RustRover" },
   { id: "rust-analyzer", label: "rust-analyzer" },
+  { id: "rust-glancer", label: "rust-glancer" },
 ]
 
 interface Chart {

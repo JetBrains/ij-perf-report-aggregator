@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -285,4 +286,57 @@ func TestAStepReachesTheHookOnItsFirstNight(t *testing.T) {
 	assert.Equal(t, "2009", event.PreviousBuild, "the last fast night")
 	assert.Equal(t, "step", event.Analysis)
 	assert.Contains(t, event.Reason, "x20")
+}
+
+func TestTheDegradationsOfOneBuildReachTheHookAsOneEvent(t *testing.T) {
+	server, stub := newHookStub(t, 0, 0)
+	t.Setenv("TEST_BUILD_HOOK_URL", server.URL)
+	t.Setenv("TEST_BUILD_HOOK_URL_TOKEN", "secret")
+
+	degradation := func(build string, previous, current float64) Degradation {
+		d := hookTestDegradation()
+		d.Build = build
+		d.medianValues = CenterValues{previousValue: previous, newValue: current}
+		return d
+	}
+	lag := hookTestSettings("air/long-session/XXL")
+	lag.Metric = "answer.XXL.streamLagP95Ms"
+	settled := hookTestSettings("air/long-session/XXL")
+	settled.Metric = "answer.XXL.streamEndToSettledMs"
+	degradations := make(chan DegradationWithSettings, 3)
+	degradations <- DegradationWithSettings{Details: degradation("1147869965", 100, 150), Settings: lag}
+	degradations <- DegradationWithSettings{Details: degradation("1147869965", 574, 8570), Settings: settled}
+	degradations <- DegradationWithSettings{Details: degradation("1147000000", 100, 200), Settings: lag}
+	close(degradations)
+
+	SendDegradationsToHooks(degradations, server.Client(), []Hook{hookTestHook("TEST_BUILD_HOOK_URL")})
+
+	require.Equal(t, 2, stub.count(), "one event for each build")
+	events := map[string]HookEvent{}
+	for _, body := range stub.bodies {
+		var event HookEvent
+		require.NoError(t, json.Unmarshal(body, &event))
+		events[event.Build] = event
+	}
+	night := events["1147869965"]
+	assert.True(t, strings.HasPrefix(night.EventID, "test:1147869965:"), night.EventID)
+	assert.NotEqual(t, night.EventID, events["1147000000"].EventID)
+	assert.Equal(t, "answer.XXL.streamEndToSettledMs", night.Metric, "the largest change gives the fields of the event")
+	require.Len(t, night.Degradations, 2)
+	assert.Equal(t, "answer.XXL.streamEndToSettledMs", night.Degradations[0].Metric)
+	assert.Equal(t, "answer.XXL.streamLagP95Ms", night.Degradations[1].Metric)
+	assert.Len(t, events["1147000000"].Degradations, 1)
+}
+
+func TestTheEventIdOfABuildFollowsItsDegradations(t *testing.T) {
+	t.Parallel()
+	event := func(metric string) HookEvent {
+		return HookEvent{Build: "1147869965", Project: "air/long-session/XXL", Metric: metric, ChangePercent: 10}
+	}
+	first := buildEvent("air-perf", []HookEvent{event("a"), event("b")})
+	again := buildEvent("air-perf", []HookEvent{event("b"), event("a")})
+	later := buildEvent("air-perf", []HookEvent{event("c")})
+	assert.Equal(t, first.EventID, again.EventID, "a repeated delivery of the same degradations keeps its id")
+	assert.NotEqual(t, first.EventID, later.EventID, "a later run with other degradations of the build gets a new id")
+	assert.True(t, strings.HasPrefix(later.EventID, "air-perf:1147869965:"), later.EventID)
 }

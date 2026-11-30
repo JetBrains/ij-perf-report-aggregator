@@ -38,6 +38,11 @@ const tools = [
     projects: [`${TEST_PACKAGE}.GradleImportPerformanceTest.ehcache3`, `${TEST_PACKAGE}.GradleImportPerformanceTest.springAmqp`],
     aliases: ["ehcache3", "spring-amqp"],
   },
+  {
+    tool: "Bazel",
+    projects: [`${TEST_PACKAGE}.BazelImportPerformanceTest.inSaneBazel`],
+    aliases: ["inSaneBazel"],
+  },
 ]
 
 const phases = [

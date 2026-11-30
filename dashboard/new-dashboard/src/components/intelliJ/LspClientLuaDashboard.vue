@@ -26,6 +26,11 @@ import { ChartDefinition, combineCharts } from "../charts/DashboardCharts"
 
 const declaration: ChartDefinition[] = [
   {
+    labels: ["Code Action Quick Fix on Alt+Enter", "Code Action Intention on Alt+Enter"],
+    measures: ["lspCodeActionQuickFixOnAltEnter", "lspCodeActionIntentionOnAltEnter"],
+    projects: ["lua_lsp_code_actions/code_actions/alt_enter"],
+  },
+  {
     labels: ["Code Lens on File Open"],
     measures: ["lspCodeLensOnFileOpen"],
     projects: ["lua_lsp_code_lens/code_lens/file_open"],
@@ -54,6 +59,11 @@ const declaration: ChartDefinition[] = [
     labels: ["Document Highlight on First Caret Move", "Document Highlight on Caret Move"],
     measures: ["lspDocumentHighlightOnFirstCaretMove", "lspDocumentHighlightOnCaretMove"],
     projects: ["lua_lsp_document_highlights/document_highlights/caret_move"],
+  },
+  {
+    labels: ["Document Symbol on File Open"],
+    measures: ["lspDocumentSymbolOnFileOpen"],
+    projects: ["lua_lsp_document_symbol/document_symbol/file_open"],
   },
   {
     labels: ["Find References"],
@@ -99,6 +109,16 @@ const declaration: ChartDefinition[] = [
     labels: ["Semantic Tokens on File Open"],
     measures: ["lspSemanticTokensOnFileOpen"],
     projects: ["lua_lsp_semantic_tokens/semantic_tokens/file_open"],
+  },
+  {
+    labels: ["Signature Help on Parameter Info"],
+    measures: ["lspSignatureHelpOnParameterInfo"],
+    projects: ["lua_lsp_signature_help/signature_help/parameter_info"],
+  },
+  {
+    labels: ["Workspace Symbol on Go to Symbol"],
+    measures: ["lspWorkspaceSymbolOnGoToSymbol"],
+    projects: ["lua_lsp_workspace_symbol/workspace_symbol/go_to_symbol"],
   },
 ]
 

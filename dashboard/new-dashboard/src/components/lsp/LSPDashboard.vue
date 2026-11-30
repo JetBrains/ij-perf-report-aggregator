@@ -53,22 +53,30 @@ const chartsDeclaration: ChartDefinition[] = [
   {
     labels: ["completion"],
     measures: ["attempt.mean.ms"],
-    projects: [
-      "com.jetbrains.ls.lsp.performanceTest.PetClinicKotlinPerformanceTest.completion",
-      "com.jetbrains.ls.lsp.performanceTest.PetClinicJavaPerformanceTest.completion",
-      "com.jetbrains.ls.lsp.performanceTest.Log4j2PerformanceTest.definition",
-      "com.jetbrains.ls.lsp.performanceTest.DetektPerformanceTest.completion",
-    ],
+    projects: ["com.jetbrains.ls.lsp.performanceTest.PetClinicKotlinPerformanceTest.completion", "com.jetbrains.ls.lsp.performanceTest.PetClinicJavaPerformanceTest.completion"],
   },
   {
     labels: ["typing - diagnostics"],
     measures: ["diagnostics.mean.ms"],
-    projects: ["com.jetbrains.ls.lsp.performanceTest.Log4j2PerformanceTest.typing", "com.jetbrains.ls.lsp.performanceTest.DetektPerformanceTest.typing"],
+    projects: [
+      "com.jetbrains.ls.lsp.performanceTest.Log4j2PerformanceTest.typing",
+      "com.jetbrains.ls.lsp.performanceTest.Log4j2PerformanceTest.typingShortFile",
+      "com.jetbrains.ls.lsp.performanceTest.DetektPerformanceTest.typing",
+    ],
   },
   {
     labels: ["typing - code actions"],
     measures: ["codeActions.mean.ms"],
-    projects: ["com.jetbrains.ls.lsp.performanceTest.Log4j2PerformanceTest.typing", "com.jetbrains.ls.lsp.performanceTest.DetektPerformanceTest.typing"],
+    projects: [
+      "com.jetbrains.ls.lsp.performanceTest.Log4j2PerformanceTest.typing",
+      "com.jetbrains.ls.lsp.performanceTest.Log4j2PerformanceTest.typingShortFile",
+      "com.jetbrains.ls.lsp.performanceTest.DetektPerformanceTest.typing",
+    ],
+  },
+  {
+    labels: ["typing - completion"],
+    measures: ["completion.mean.ms"],
+    projects: ["com.jetbrains.ls.lsp.performanceTest.Log4j2PerformanceTest.typingCompletion", "com.jetbrains.ls.lsp.performanceTest.DetektPerformanceTest.typingCompletion"],
   },
 ]
 

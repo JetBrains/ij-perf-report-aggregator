@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -318,10 +319,24 @@ func TestTheDegradationsOfOneBuildReachTheHookAsOneEvent(t *testing.T) {
 		events[event.Build] = event
 	}
 	night := events["1147869965"]
-	assert.Equal(t, "test:1147869965", night.EventID)
+	assert.True(t, strings.HasPrefix(night.EventID, "test:1147869965:"), night.EventID)
+	assert.NotEqual(t, night.EventID, events["1147000000"].EventID)
 	assert.Equal(t, "answer.XXL.streamEndToSettledMs", night.Metric, "the largest change gives the fields of the event")
 	require.Len(t, night.Degradations, 2)
 	assert.Equal(t, "answer.XXL.streamEndToSettledMs", night.Degradations[0].Metric)
 	assert.Equal(t, "answer.XXL.streamLagP95Ms", night.Degradations[1].Metric)
 	assert.Len(t, events["1147000000"].Degradations, 1)
+}
+
+func TestTheEventIdOfABuildFollowsItsDegradations(t *testing.T) {
+	t.Parallel()
+	event := func(metric string) HookEvent {
+		return HookEvent{Build: "1147869965", Project: "air/long-session/XXL", Metric: metric, ChangePercent: 10}
+	}
+	first := buildEvent("air-perf", []HookEvent{event("a"), event("b")})
+	again := buildEvent("air-perf", []HookEvent{event("b"), event("a")})
+	later := buildEvent("air-perf", []HookEvent{event("c")})
+	assert.Equal(t, first.EventID, again.EventID, "a repeated delivery of the same degradations keeps its id")
+	assert.NotEqual(t, first.EventID, later.EventID, "a later run with other degradations of the build gets a new id")
+	assert.True(t, strings.HasPrefix(later.EventID, "air-perf:1147869965:"), later.EventID)
 }

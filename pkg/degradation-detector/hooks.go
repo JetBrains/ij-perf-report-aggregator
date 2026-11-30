@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -47,7 +49,8 @@ type Hook struct {
 // largest change, and Degradations lists every change of the build, the largest first. One change of the code often
 // moves several metrics of a build, so the receiver gets one event for it, not one event for each metric.
 type HookEvent struct {
-	// EventID is the same for every delivery of the degradations of one build, so the receiver can drop a repeated one.
+	// EventID is the same for every delivery of one set of degradations of a build, so the receiver can drop a repeated
+	// one. A later run that finds other degradations of the same build sends them with another id.
 	EventID string `json:"eventId"`
 	Source  string `json:"source"`
 	Kind    string `json:"kind"`
@@ -106,11 +109,15 @@ func buildEvent(hook string, events []HookEvent) HookEvent {
 		return cmp.Compare(a.Project+a.Metric, b.Project+b.Metric)
 	})
 	event := sorted[0]
-	event.EventID = hook + ":" + event.Build
 	event.Degradations = make([]HookChange, 0, len(sorted))
+	keys := make([]string, 0, len(sorted))
 	for _, e := range sorted {
 		event.Degradations = append(event.Degradations, e.change())
+		keys = append(keys, e.Project+"/"+e.Metric)
 	}
+	slices.Sort(keys)
+	digest := sha256.Sum256([]byte(strings.Join(keys, "\n")))
+	event.EventID = hook + ":" + event.Build + ":" + hex.EncodeToString(digest[:4])
 	return event
 }
 

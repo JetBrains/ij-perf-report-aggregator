@@ -75,17 +75,34 @@ func (h *history) locateRow(t *testing.T, buildID uint32) []any {
 	return nil
 }
 
+// located renders the answer of the build lookup: the reported build, and the previous one when one is named.
+func (h *history) located(t *testing.T, current, previous uint32) fakeQueryResult {
+	t.Helper()
+	rows := [][]any{h.locateRow(t, current)}
+	if previous != 0 {
+		rows = append(rows, h.locateRow(t, previous))
+	}
+	return fakeQueryResult{rows: rows}
+}
+
+// commitRows renders the answer of the commit lookup: both ends of the change list for the builds of
+// heads, the whole list for the builds of full, which are the ones compared commit by commit.
+func commitRows(heads, full [][]any) fakeQueryResult {
+	rows := slices.Clone(full)
+	for _, head := range heads {
+		if !slices.ContainsFunc(full, func(row []any) bool { return row[0] == head[0] }) {
+			rows = append(rows, head)
+		}
+	}
+	return fakeQueryResult{rows: rows}
+}
+
 // client queues the queries of one check_step call, in the order the tool issues them: the lookup of
-// the reported build, of the previous build when one is named, the series, both ends of the change
-// lists, and the full change lists of the builds compared commit by commit.
+// the reported pair, the series, and the commits.
 func (h *history) client(t *testing.T, current, previous uint32, heads, full [][]any) *sdk.ClientSession {
 	t.Helper()
-	queue := []fakeQueryResult{{rows: [][]any{h.locateRow(t, current)}}}
-	if previous != 0 {
-		queue = append(queue, fakeQueryResult{rows: [][]any{h.locateRow(t, previous)}})
-	}
-	queue = append(queue, fakeQueryResult{rows: h.series}, fakeQueryResult{rows: heads}, fakeQueryResult{rows: full})
-	return newTestClient(t, []tableRef{{Database: "perfintDev", Table: "idea", HasMode: true, HasBuildType: true}}, queue...)
+	return newTestClient(t, []tableRef{{Database: "perfintDev", Table: "idea", HasMode: true, HasBuildType: true}},
+		h.located(t, current, previous), fakeQueryResult{rows: h.series}, commitRows(heads, full))
 }
 
 func checkStepArgs(buildID uint32, extra map[string]any) map[string]any {
@@ -291,6 +308,215 @@ func TestCheckStep_TemporaryShiftNamesTheBuildItEndedAt(t *testing.T) {
 	}
 }
 
+// The production case behind minReturnBuilds: a regression that stayed, whose after window ended with
+// three lower builds. Three builds cannot show a return, so it is a step with the doubt spelled out.
+func TestCheckStep_FewLowBuildsAtTheEndOfTheWindowAreNoReturn(t *testing.T) {
+	t.Parallel()
+	h := &history{}
+	h.linux(slices.Concat(noisy(8, 30, 1800, 30), noisy(9, 27, 2100, 30), []float64{1790, 1810, 1805}))
+	cs := h.client(t, 1300, 0, nil, nil)
+
+	var out checkStepOutput
+	callToolOK(t, cs, "check_step", checkStepArgs(1300, nil), &out)
+
+	lane := reportedLane(t, out)
+	if lane.Verdict != verdictStep || lane.Persistence == nil || lane.Persistence.State != persists {
+		t.Fatalf("verdict = %q, persistence %+v: %s", lane.Verdict, lane.Persistence, lane.Summary)
+	}
+	for _, want := range []string{"POSSIBLY FIXED near the end of the window", "the newest 3 build(s), from build 1570", "after 27 build(s) away from it"} {
+		if !strings.Contains(lane.Summary, want) {
+			t.Errorf("summary misses %q: %s", want, lane.Summary)
+		}
+	}
+}
+
+// A return decided by the newest builds needs minReturnBuilds of them too: with nine builds after the
+// reported one, the newest third is three builds.
+func TestCheckStep_ReturnOfAShortAfterWindowIsUnknown(t *testing.T) {
+	t.Parallel()
+	h := &history{}
+	h.linux(slices.Concat(noisy(8, 30, 1800, 30), noisy(9, 5, 2100, 30), []float64{1960, 1790, 1810, 1805}))
+	cs := h.client(t, 1300, 0, nil, nil)
+
+	var out checkStepOutput
+	callToolOK(t, cs, "check_step", checkStepArgs(1300, nil), &out)
+
+	lane := reportedLane(t, out)
+	if lane.Verdict == verdictTemporary {
+		t.Fatalf("four builds back must not make a temporary shift: %s", lane.Summary)
+	}
+	if lane.Persistence == nil || !strings.Contains(lane.Persistence.State, "too few to call a return") {
+		t.Errorf("persistence = %+v", lane.Persistence)
+	}
+}
+
+// A step that the ranks are sure of and that is under 1% of the level: 2090 → 2106 MB.
+func TestCheckStep_ClearButSmallStepIsFlagged(t *testing.T) {
+	t.Parallel()
+	h := &history{}
+	h.linux(slices.Concat(noisy(11, 30, 2090, 3), noisy(12, 30, 2106, 3)))
+	cs := h.client(t, 1300, 0, nil, nil)
+
+	var out checkStepOutput
+	callToolOK(t, cs, "check_step", checkStepArgs(1300, nil), &out)
+
+	lane := reportedLane(t, out)
+	if lane.Verdict != verdictStep || !lane.SmallShift {
+		t.Fatalf("verdict = %q, small_shift = %v: %s", lane.Verdict, lane.SmallShift, lane.Summary)
+	}
+	if !strings.Contains(out.Answer, "STEP, clear but small (0.8% of the level") {
+		t.Errorf("answer = %s", out.Answer)
+	}
+
+	var large checkStepOutput
+	callToolOK(t, stepHistory().client(t, 1300, 0, nil, nil), "check_step", checkStepArgs(1300, nil), &large)
+	if largeLane := reportedLane(t, large); largeLane.SmallShift || strings.Contains(largeLane.Summary, "but small") {
+		t.Errorf("a +14%% step is not small: %s", largeLane.Summary)
+	}
+}
+
+// A timer in whole milliseconds where most builds tie: the noise unit is about a millisecond, so a
+// build one millisecond above the median is an ordinary one.
+func TestCheckStep_TiedValuesKeepASaneNoiseUnit(t *testing.T) {
+	t.Parallel()
+	pattern := []float64{22, 22, 23, 22, 21, 22, 22, 24, 22, 23}
+	h := &history{}
+	h.linux(slices.Concat(slices.Repeat(pattern, 3), []float64{23}, slices.Repeat(pattern, 3)[1:]))
+	cs := h.client(t, 1300, 0, nil, nil)
+
+	var out checkStepOutput
+	callToolOK(t, cs, "check_step", checkStepArgs(1300, nil), &out)
+
+	lane := reportedLane(t, out)
+	if lane.Verdict != verdictNoStep || lane.Before.MAD != 0 {
+		t.Fatalf("verdict = %q, mad = %v: %s", lane.Verdict, lane.Before.MAD, lane.Summary)
+	}
+	if !strings.Contains(lane.Summary, "noise unit 1.05 ") {
+		t.Errorf("summary = %s", lane.Summary)
+	}
+	if z := out.Reported.Current.RobustZ; z == nil || *z < 0.9 || *z > 1 {
+		t.Errorf("robust z of a build 1 ms above the median = %v", z)
+	}
+	if !strings.Contains(lane.Persistence.Spikes, "0 of 30 before") {
+		t.Errorf("spikes = %s", lane.Persistence.Spikes)
+	}
+}
+
+// sparseHistory is a lane that runs every five days: the default 45 days hold 4 builds before build 1300.
+func sparseHistory() *history {
+	h := &history{}
+	h.add(laneSpec{
+		machine: linuxInstance, buildType: "PerfTests_Linux", firstID: 1000, start: historyStart.AddDate(0, 0, -150), every: 120 * time.Hour,
+		values: slices.Concat(noisy(1, 30, 1800, 40), noisy(2, 8, 2050, 40)),
+	})
+	return h
+}
+
+func TestCheckStep_WidensTheDefaultWindowOfASparseLane(t *testing.T) {
+	t.Parallel()
+	h := sparseHistory()
+	narrow := h.series[26:] // what 45 days before build 1300 hold: 4 builds
+	centre := h.locateRow(t, 1300)[7]
+	cs := newTestClient(t, []tableRef{devIdea},
+		h.located(t, 1300, 0),
+		fakeQueryResult{rows: narrow, verify: func(_ string, args []any) error {
+			if !slices.Contains(args, defaultStepDays) || slices.Contains(args, widerStepDays) {
+				return fmt.Errorf("the first query takes the default window: %v", args)
+			}
+			return nil
+		}},
+		fakeQueryResult{rows: h.series, verify: func(_ string, args []any) error {
+			// Only the side that is short grows: the after side holds 8 builds.
+			want := []any{centre, widerStepDays, centre, defaultStepDays}
+			if i := slices.Index(args, centre); i < 0 || !slices.Equal(args[i:i+4], want) {
+				return fmt.Errorf("the second query widens the before side only: %v", args)
+			}
+			return nil
+		}},
+		fakeQueryResult{},
+	)
+
+	var out checkStepOutput
+	callToolOK(t, cs, "check_step", checkStepArgs(1300, nil), &out)
+
+	lane := reportedLane(t, out)
+	if lane.Verdict != verdictStep || lane.Before.Builds != 30 || lane.After.Builds != 8 {
+		t.Fatalf("verdict = %q over %d and %d builds: %s", lane.Verdict, lane.Before.Builds, lane.After.Builds, lane.Summary)
+	}
+	if notes := joinNotes(out.Notes); !strings.Contains(notes, "only 4 build(s) of the lane before the reported build and 8 from it on") || !strings.Contains(notes, "180 days before to 45 days after") {
+		t.Errorf("notes = %q", notes)
+	}
+}
+
+func TestCheckStep_ExplicitDaysAreNotWidened(t *testing.T) {
+	t.Parallel()
+	h := sparseHistory()
+	cs := newTestClient(t, []tableRef{devIdea}, h.located(t, 1300, 0), fakeQueryResult{rows: h.series[26:]}, fakeQueryResult{})
+
+	var out checkStepOutput
+	callToolOK(t, cs, "check_step", checkStepArgs(1300, map[string]any{"days": 45}), &out)
+
+	if lane := reportedLane(t, out); lane.Verdict != verdictTooFew || lane.Before.Builds != 4 {
+		t.Fatalf("verdict = %q over %d builds before", lane.Verdict, lane.Before.Builds)
+	}
+	if notes := joinNotes(out.Notes); !strings.Contains(notes, "pass a larger days (max 365)") {
+		t.Errorf("notes = %q", notes)
+	}
+}
+
+// The side after the build grows only when its window ended in the past: a build of this week has no
+// later builds anywhere, and a second query would find the same two.
+func TestCheckStep_WidensAfterTheBuildOnlyWhenTheWindowEnded(t *testing.T) {
+	t.Parallel()
+	h := &history{}
+	h.linux(append(noisy(11, 30, 1800, 30), 2100, 2090))
+	series := fakeQueryResult{rows: h.series}
+
+	recent := newTestService(&fakeDriver{queue: []fakeQueryResult{h.located(t, 1300, 0), series, {}}}, []tableRef{devIdea})
+	var fresh checkStepOutput
+	callToolOK(t, connectClient(t, recent), "check_step", checkStepArgs(1300, nil), &fresh)
+	if strings.Contains(joinNotes(fresh.Notes), "was widened") {
+		t.Errorf("a recent build must not be looked for further: %v", fresh.Notes)
+	}
+
+	old := newTestService(&fakeDriver{queue: []fakeQueryResult{h.located(t, 1300, 0), series, series, {}}}, []tableRef{devIdea})
+	old.now = func() time.Time { return testNow.AddDate(0, 6, 0) }
+	var aged checkStepOutput
+	callToolOK(t, connectClient(t, old), "check_step", checkStepArgs(1300, nil), &aged)
+	if notes := joinNotes(aged.Notes); !strings.Contains(notes, "45 days before to 180 days after") {
+		t.Errorf("notes = %q", notes)
+	}
+	if lane := reportedLane(t, aged); lane.Verdict != verdictTooFew {
+		t.Errorf("verdict = %q", lane.Verdict)
+	}
+}
+
+// An agent that checks a build asks for its siblings and its neighbours next: the build is looked up once.
+func TestLocateBuild_IsRememberedBetweenCalls(t *testing.T) {
+	t.Parallel()
+	h := stepHistory()
+	db := &fakeDriver{queue: []fakeQueryResult{
+		h.located(t, 1300, 0), {rows: h.series}, {}, // check_step
+		{rows: h.series}, {}, // list_builds: no lookup
+	}}
+	cs := connectClient(t, newTestService(db, []tableRef{devIdea}))
+
+	var step checkStepOutput
+	callToolOK(t, cs, "check_step", checkStepArgs(1300, nil), &step)
+	var builds listBuildsOutput
+	callToolOK(t, cs, "list_builds", map[string]any{"project": stepProject, "metric_name": stepMetric, "tc_build_id": 1300}, &builds)
+
+	lookups := 0
+	for _, call := range db.calls {
+		if strings.Contains(call.sql, "tc_build_id in ?") {
+			lookups++
+		}
+	}
+	if lookups != 1 || !strings.Contains(builds.Centre, "build 1300") {
+		t.Errorf("%d build lookups for two calls about build 1300, centre %q", lookups, builds.Centre)
+	}
+}
+
 func TestCheckStep_TooFewBuildsAfter(t *testing.T) {
 	t.Parallel()
 	h := &history{}
@@ -457,6 +683,9 @@ func TestCheckStep_QueriesTheLaneHistoryAroundTheBuild(t *testing.T) {
 				if !strings.Contains(sql, "where project = ? and tc_build_id in ?") || strings.Contains(sql, "array join") {
 					return fmt.Errorf("the build lookup must not read measures: %s", sql)
 				}
+				if !strings.Contains(sql, "and generated_time > subtractDays(now(), ?)") || !slices.Contains(args, locateRecentDays) {
+					return fmt.Errorf("the build is looked up among the recent builds first: %s", sql)
+				}
 				if !strings.Contains(sql, "from perfintDev.ide ") || !strings.Contains(sql, "from perfintDev.idea ") {
 					return errors.New("the build is looked up in every table")
 				}
@@ -474,7 +703,9 @@ func TestCheckStep_QueriesTheLaneHistoryAroundTheBuild(t *testing.T) {
 				}
 				for _, want := range []string{
 					"generated_time >= subtractDays(toDateTime(?), ?) and generated_time <= addDays(toDateTime(?), ?)",
-					"and branch = ?", "and mode = ?", "and tc_build_type like ?", "select distinct",
+					"and branch = ?", "and mode = ?", "and tc_build_type like ?",
+					// Reports without the metric are dropped before the join expands their measures.
+					"where project = ? and has(`measures.name`, ?) and m_name = ?",
 				} {
 					if !strings.Contains(sql, want) {
 						return fmt.Errorf("series sql misses %q: %s", want, sql)
@@ -488,10 +719,13 @@ func TestCheckStep_QueriesTheLaneHistoryAroundTheBuild(t *testing.T) {
 						return fmt.Errorf("series args miss %v: %v", want, args)
 					}
 				}
+				if got, want := strings.Count(sql, "?"), len(args); got != want {
+					return fmt.Errorf("%d placeholders, %d args", got, want)
+				}
 				return nil
 			},
 		},
-		fakeQueryResult{}, fakeQueryResult{},
+		fakeQueryResult{},
 	)
 
 	var out checkStepOutput
@@ -509,7 +743,13 @@ func TestCheckStep_QueriesTheLaneHistoryAroundTheBuild(t *testing.T) {
 func TestCheckStep_UnknownBuildSuggestsProjects(t *testing.T) {
 	t.Parallel()
 	cs := newTestClient(t, []tableRef{devIde},
-		fakeQueryResult{}, // the build has no run of this project
+		fakeQueryResult{}, // the build has no run of this project among the recent builds...
+		fakeQueryResult{verify: func(sql string, _ []any) error { // ...nor in the whole history
+			if strings.Contains(sql, "subtractDays") {
+				return fmt.Errorf("the second lookup must read the whole history: %s", sql)
+			}
+			return nil
+		}},
 		fakeQueryResult{rows: [][]any{{stepProject}, {"intellij_commit/findUsages/String_toString"}, {"spring_boot/completion"}}},
 	)
 

@@ -119,9 +119,7 @@ func parseGroupBy(value string) (string, error) {
 }
 
 func (s *service) searchMetricValues(ctx context.Context, _ *sdk.CallToolRequest, in searchMetricValuesInput) (*sdk.CallToolResult, searchMetricValuesOutput, error) {
-	fail := func(err error) (*sdk.CallToolResult, searchMetricValuesOutput, error) {
-		return nil, searchMetricValuesOutput{}, err
-	}
+	fail := failWith[searchMetricValuesOutput]
 	if in.Project == "" {
 		return fail(errors.New("project is required"))
 	}
@@ -258,7 +256,14 @@ func readValues(rows chRows, out *searchMetricValuesOutput, daily bool, groupBy 
 		}
 	}
 	var total uint64
-	bytes := 0
+	// The size of the per-build rows as the answer will hold them. The build type of a row counts
+	// only once its lane holds two: finishGroups moves a shared one to the group.
+	type typeSize struct {
+		first string
+		bytes int
+		mixed bool
+	}
+	bytes, types := 0, make(map[laneKey]*typeSize)
 	for rows.Next() {
 		var key laneKey
 		if daily {
@@ -283,12 +288,27 @@ func readValues(rows chRows, out *searchMetricValuesOutput, daily bool, groupBy 
 				&bc1, &bc2, &bc3, &r.InstallerBuildID, &r.Machine, &mode, &r.BuildType, &total); err != nil {
 				return read, fmt.Errorf("scan: %w", err)
 			}
-			if bytes += 95 + len(r.Machine) + len(r.BuildType); bytes > rowsByteBudget {
+			r.BuildNumber = formatBuildNumber(bc1, bc2, bc3)
+			key.Group, key.Mode = machineGroupOf(r.Machine), modeLabel(mode)
+			bare := r
+			bare.BuildType = ""
+			size := jsonRowSize(bare)
+			typeBytes := jsonRowSize(r) - size
+			switch t, known := types[key]; {
+			case !known:
+				types[key] = &typeSize{first: r.BuildType, bytes: typeBytes}
+			case t.mixed:
+				size += typeBytes
+			case r.BuildType != t.first:
+				t.mixed = true
+				size += t.bytes + typeBytes
+			default:
+				t.bytes += typeBytes
+			}
+			if bytes += size; bytes > rowsByteBudget {
 				read.sizeCut = true
 				break
 			}
-			r.BuildNumber = formatBuildNumber(bc1, bc2, bc3)
-			key.Group, key.Mode = machineGroupOf(r.Machine), modeLabel(mode)
 			read.builds++
 			span(r.GeneratedTime)
 			g := group(key)

@@ -100,6 +100,10 @@ func (r *fakeRows) Err() error { return r.err }
 
 func (r *fakeRows) Close() error { return nil }
 
+// testNow is the clock of a test service: a month after the first build of the history fixtures, so
+// that their builds are recent ones.
+var testNow = time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+
 // newTestService returns a service whose tablesCache is pre-seeded with the given
 // tables. The discovery query is therefore skipped, so `db` only needs canned
 // results for the actual tool query.
@@ -107,6 +111,7 @@ func newTestService(db chConn, tables []tableRef) *service {
 	s := newService(db)
 	s.tablesCache = tables
 	s.tablesCached = time.Now()
+	s.now = func() time.Time { return testNow }
 	return s
 }
 

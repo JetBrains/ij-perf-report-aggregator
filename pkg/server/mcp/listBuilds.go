@@ -16,8 +16,9 @@ const listBuildsDescription = "The builds of a project around a build or a date 
 	"(find the last build at the old level and the first at the new one, then `git log <last_commit of the first>..<last_commit of the second>`), " +
 	"and to map several builds to machines and commits at once instead of calling get_build per build. " +
 	"Pass project and metric_name, and tc_build_id (the lane of that build is shown) or date. " +
-	"same_revision_only=true lists instead every build of the project that ran the same revision as tc_build_id, on any machine: " +
-	"the ones in the same lane are free controls for run-to-run noise. For the verdict on a step call check_step, not this."
+	"same_revision_only=true lists instead every build of the project that ran the same revision as tc_build_id, on any machine, " +
+	"within 3 days of it unless days says otherwise: the ones in the same lane are free controls for run-to-run noise. " +
+	"For the verdict on a step call check_step, not this."
 
 type listBuildsInput struct {
 	Project          string `json:"project"                      jsonschema:"Project name, exact match"`
@@ -33,7 +34,7 @@ type listBuildsInput struct {
 	Machine          string `json:"machine,omitempty"            jsonschema:"Only machines matching this LIKE pattern or exact agent name"`
 	Mode             string `json:"mode,omitempty"               jsonschema:"Only this test mode; \"default\" selects the runs without a mode"`
 	BuildType        string `json:"build_type,omitempty"         jsonschema:"Only this TeamCity build configuration (LIKE pattern allowed)"`
-	Days             int    `json:"days,omitempty"               jsonschema:"How many days before and after the centre to search (default 30, max 365)"`
+	Days             int    `json:"days,omitempty"               jsonschema:"How many days before and after the centre to search (default 30, or 3 with same_revision_only; max 365)"`
 	Database         string `json:"database,omitempty"           jsonschema:"Optional database to restrict the scan to"`
 	Table            string `json:"table,omitempty"              jsonschema:"Optional table to restrict the scan to"`
 }
@@ -72,7 +73,7 @@ var listBuildsLegend = []string{
 const maxListedBuilds = 60
 
 func (s *service) listBuilds(ctx context.Context, _ *sdk.CallToolRequest, in listBuildsInput) (*sdk.CallToolResult, listBuildsOutput, error) {
-	fail := func(err error) (*sdk.CallToolResult, listBuildsOutput, error) { return nil, listBuildsOutput{}, err }
+	fail := failWith[listBuildsOutput]
 	switch {
 	case in.Project == "":
 		return fail(errors.New("project is required"))
@@ -91,6 +92,11 @@ func (s *service) listBuilds(ctx context.Context, _ *sdk.CallToolRequest, in lis
 	before := min(max(cmp.Or(in.Before, 10), 0), 60)
 	after := min(max(cmp.Or(in.After, 10), 0), 60)
 	days := min(max(cmp.Or(in.Days, 30), 1), 365)
+	if in.SameRevisionOnly && in.Days == 0 {
+		// Builds of one revision run within days of each other, and every build of the window costs
+		// a commit lookup: the window is as wide as the same-revision control of check_step.
+		days = revisionDays
+	}
 
 	out := listBuildsOutput{Project: in.Project, MetricName: in.MetricName, Branch: cmp.Or(in.Branch, defaultBranch), HowToRead: listBuildsLegend, Lanes: []buildLane{}}
 	var centre *locatedBuild
@@ -124,6 +130,13 @@ func (s *service) listBuilds(ctx context.Context, _ *sdk.CallToolRequest, in lis
 	if tables, err = query.filter.tables(tables); err != nil {
 		return fail(err)
 	}
+	if centre == nil {
+		// Without a build nothing says which table holds the project, and the series query joins
+		// the measures of every table it is given: ask first, which reads no measures.
+		if tables, err = s.projectTables(ctx, tables, query); err != nil {
+			return fail(fmt.Errorf("list_builds: %w", err))
+		}
+	}
 
 	points, capped, err := s.fetchSeries(ctx, tables, query)
 	if err != nil {
@@ -139,13 +152,10 @@ func (s *service) listBuilds(ctx context.Context, _ *sdk.CallToolRequest, in lis
 	lanes := groupLanes(points)
 	if centre != nil {
 		// The lane of the centre build first.
-		if i := slices.IndexFunc(lanes, func(l *lane) bool { return l.laneKey == centre.lane() }); i > 0 {
-			own := lanes[i]
-			lanes = slices.Insert(slices.Delete(lanes, i, i+1), 0, own)
-		}
+		lanes = moveLaneFirst(lanes, slices.IndexFunc(lanes, func(l *lane) bool { return l.laneKey == centre.lane() }))
 	}
 	if in.SameRevisionOnly {
-		return s.sameRevisionBuilds(ctx, out, lanes, points, *centre)
+		return s.sameRevisionBuilds(ctx, out, lanes, points, *centre, days)
 	}
 
 	if perLane := (before + after + 1) * len(lanes); perLane > maxListedBuilds {
@@ -176,7 +186,7 @@ func (s *service) listBuilds(ctx context.Context, _ *sdk.CallToolRequest, in lis
 		shown = append(shown, l.points[sp.lo:sp.hi]...)
 	}
 
-	commits, err := s.fetchCommitsOf(ctx, shown, false)
+	commits, err := s.fetchCommitsOf(ctx, shown, nil)
 	if err != nil {
 		commits = commitIndex{}
 		out.Notes = append(out.Notes, fmt.Sprintf("the commit lookup failed (%v): first_commit/last_commit are unknown, not absent", err))
@@ -208,6 +218,54 @@ func (s *service) listBuilds(ctx context.Context, _ *sdk.CallToolRequest, in lis
 	return nil, out, nil
 }
 
+// projectTables narrows the tables to the ones that hold a run of the project of the query in its
+// window and on its branch. It reads no measures, so it costs far less than the series query that
+// would otherwise run over every table. No table at all is an error that names similar projects.
+func (s *service) projectTables(ctx context.Context, tables []tableRef, q seriesQuery) ([]tableRef, error) {
+	if len(tables) < 2 {
+		return tables, nil
+	}
+	perTable := func(r tableRef) (string, []any) {
+		var sb strings.Builder
+		fmt.Fprintf(&sb, "select ? as db_name, ? as table_name from %s.%s where project = ?", r.Database, r.Table)
+		args := q.window.appendSQL(&sb, []any{r.Database, r.Table, q.project})
+		if q.branch != "" {
+			sb.WriteString(" and branch = ?")
+			args = append(args, q.branch)
+		}
+		sb.WriteString(" limit 1")
+		return sb.String(), args
+	}
+	innerSQL, args := buildUnion(tables, perTable)
+	rows, err := s.db.Query(ctx, "select db_name, table_name from ("+innerSQL+") as u", args...)
+	if err != nil {
+		return nil, fmt.Errorf("find the tables of the project: %w", err)
+	}
+	defer rows.Close()
+	var out []tableRef
+	for rows.Next() {
+		var database, table string
+		if err := rows.Scan(&database, &table); err != nil {
+			return nil, fmt.Errorf("scan: %w", err)
+		}
+		out = append(out, tablesOf(tables, database, table)...)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("rows: %w", err)
+	}
+	if len(out) > 0 {
+		return out, nil
+	}
+	msg := fmt.Sprintf("project=%q has no run on branch=%q within %s in any of %d table(s): %s. The project must match exactly",
+		q.project, q.branch, q.window.describe(), len(tables), scannedTables(tables))
+	if similar := s.similarProjects(ctx, tables, q.project, q.window); len(similar) > 0 {
+		msg += "; projects with a similar name: " + quoteJoin(similar)
+	} else {
+		msg += "; find it with list_projects(project_contains=...)"
+	}
+	return nil, errors.New(msg)
+}
+
 // newBuildLane renders the given builds of a lane as a table.
 func newBuildLane(l *lane, points []buildPoint, commits commitIndex) buildLane {
 	table := buildLane{Database: l.Database, Table: l.Table, MachineGroup: l.Group, Mode: l.Mode, Builds: make([]buildRow, 0, len(points))}
@@ -225,9 +283,9 @@ func newBuildLane(l *lane, points []buildPoint, commits commitIndex) buildLane {
 }
 
 // sameRevisionBuilds answers same_revision_only: the builds of every lane that end at the commit of
-// the centre build.
-func (s *service) sameRevisionBuilds(ctx context.Context, out listBuildsOutput, lanes []*lane, points []buildPoint, centre locatedBuild) (*sdk.CallToolResult, listBuildsOutput, error) {
-	commits, err := s.fetchCommitsOf(ctx, points, false)
+// the centre build, among the builds within `days` days of it.
+func (s *service) sameRevisionBuilds(ctx context.Context, out listBuildsOutput, lanes []*lane, points []buildPoint, centre locatedBuild, days int) (*sdk.CallToolResult, listBuildsOutput, error) {
+	commits, err := s.fetchCommitsOf(ctx, points, nil)
 	if err != nil {
 		return nil, listBuildsOutput{}, fmt.Errorf("list_builds: commit lookup: %w", err)
 	}
@@ -264,9 +322,9 @@ func (s *service) sameRevisionBuilds(ctx context.Context, out listBuildsOutput, 
 	if len(out.Lanes) > 0 && out.Lanes[0].MachineGroup == centre.Group && out.Lanes[0].Mode == centre.Mode {
 		lanesWithTwins = len(out.Lanes[0].Builds) - 1
 	}
-	out.Notes = append(out.Notes, fmt.Sprintf("%d build(s) of this project end at commit %s within the searched days, %d of them in the lane of build %d besides itself. "+
+	out.Notes = append(out.Notes, fmt.Sprintf("%d build(s) of this project end at commit %s within %d day(s) of build %d, %d of them in its lane besides itself. "+
 		"Only builds of the same lane measure run-to-run noise; the others ran the same code on other machines or modes.",
-		out.Count, own.Last, max(lanesWithTwins, 0), centre.BuildID))
+		out.Count, own.Last, days, centre.BuildID, max(lanesWithTwins, 0)))
 	if strings.TrimSpace(own.Last) != "" && out.Count <= 1 {
 		out.Notes = append(out.Notes, "no twin build was found; raise days, or use check_step, whose before window measures the noise of the lane")
 	}

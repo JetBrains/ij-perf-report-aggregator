@@ -5,6 +5,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -76,6 +77,12 @@ type service struct {
 	tablesMu     sync.Mutex
 	tablesCache  []tableRef
 	tablesCached time.Time
+
+	locateMu    sync.Mutex
+	locateCache map[locateKey]locateEntry
+
+	// now is the clock; tests replace it.
+	now func() time.Time
 }
 
 const tablesTTL = 10 * time.Minute
@@ -91,7 +98,13 @@ type tableRef struct {
 }
 
 func newService(db chConn) *service {
-	return &service{db: db}
+	return &service{db: db, now: time.Now}
+}
+
+// failWith is the return of a tool that ends with an error; a tool binds it to its output type once.
+func failWith[Out any](err error) (*sdk.CallToolResult, Out, error) {
+	var zero Out
+	return nil, zero, err
 }
 
 func (s *service) buildServer() *sdk.Server {
@@ -338,6 +351,17 @@ func scannedTables(tables []tableRef) string {
 func noRowsNote(what string, filters []string, tables []tableRef) string {
 	return fmt.Sprintf("no %s matched %s; scanned %d table(s): %s",
 		what, strings.Join(filters, ", "), len(tables), scannedTables(tables))
+}
+
+// jsonRowSize is the size of a row in the JSON answer, with the comma after it. The rows are measured
+// and not estimated from a sample row: an estimate goes stale when a field is added, and the one for
+// value rows was a third too low.
+func jsonRowSize(row any) int {
+	encoded, err := json.Marshal(row)
+	if err != nil {
+		return 0
+	}
+	return len(encoded) + 1
 }
 
 // truncatedNote warns that a `limit`-sized answer is probably partial, which no field of the result

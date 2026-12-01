@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"math"
 	"slices"
 	"strconv"
@@ -44,7 +43,7 @@ type checkStepInput struct {
 	Mode         string `json:"mode,omitempty"             jsonschema:"Restrict the check to one test mode, e.g. \"split\"; \"default\" selects the runs without a mode. Omitted: every mode, each as its own lane."`
 	BuildType    string `json:"build_type,omitempty"       jsonschema:"Restrict the check to one TeamCity build configuration (a build_type value of a result, LIKE pattern allowed). Use it when a lane mixes configurations with different levels."`
 	Window       int    `json:"window,omitempty"           jsonschema:"Builds taken on each side of the reported build, per lane (default 30, max 100)"`
-	Days         int    `json:"days,omitempty"             jsonschema:"How many days before and after the reported build to look for those builds (default 45, max 365)"`
+	Days         int    `json:"days,omitempty"             jsonschema:"How many days before and after the reported build to look for those builds (max 365). Omitted: 45, widened once to 180 on the side where the lane of the build holds too few builds"`
 	Database     string `json:"database,omitempty"         jsonschema:"Optional database to restrict the scan to"`
 	Table        string `json:"table,omitempty"            jsonschema:"Optional table to restrict the scan to"`
 }
@@ -61,9 +60,9 @@ type sideStats struct {
 }
 
 type shiftStats struct {
-	Abs            float64 `json:"abs"                    jsonschema:"After median minus before median"`
+	Abs            float64 `json:"abs"                    jsonschema:"Typical difference between an after build and a before build: the median of (after - before) over all pairs of builds (Hodges-Lehmann). Close to the difference of the two medians on smooth data; on discrete or two-level data it is the one to trust"`
 	Pct            float64 `json:"pct"                    jsonschema:"The same in percent of the before median"`
-	Z              float64 `json:"z"                      jsonschema:"The same in noise units (1.4826 x before mad)"`
+	Z              float64 `json:"z"                      jsonschema:"The same in noise units of before, see how_to_read"`
 	PairsHigherPct float64 `json:"after_higher_pairs_pct" jsonschema:"Share of (before build, after build) pairs where the after build is higher: 50 no difference, 100 every after build above every before build, 0 every one below"`
 }
 
@@ -72,7 +71,7 @@ type persistenceStats struct {
 	BeyondMedian string   `json:"after_beyond_before_median" jsonschema:"How many builds from the reported one on lie on the shifted side of the before median; about half without a shift"`
 	LatestMedian *float64 `json:"latest_median,omitempty"    jsonschema:"Median of the newest builds of the after window"`
 	LatestBuilds int      `json:"latest_builds,omitempty"    jsonschema:"How many builds latest_median covers"`
-	Spikes       string   `json:"spikes,omitempty"           jsonschema:"Builds more than 3 noise units from the before median, before and after"`
+	Spikes       string   `json:"spikes,omitempty"           jsonschema:"Spikes on the shifted side, before and after: builds more than 3 noise units from the before median and beyond its 97.5th percentile (2.5th below)"`
 }
 
 type buildRow struct {
@@ -111,6 +110,7 @@ type laneStep struct {
 	OS           string            `json:"os,omitempty"`
 	ReportedLane bool              `json:"reported_lane"            jsonschema:"True for the lane the reported build ran in"`
 	Verdict      string            `json:"verdict"                  jsonschema:"step, step_elsewhere, temporary_shift, possible_shift, more_spikes, no_step or too_few_builds; see how_to_read"`
+	SmallShift   bool              `json:"small_shift,omitempty"    jsonschema:"True when the verdict is step or possible_shift and the shift is under 1% of the before level: sure, and small. Whether a change this small matters depends on the metric"`
 	Summary      string            `json:"summary"                  jsonschema:"The verdict in words, with the numbers behind it"`
 	Before       sideStats         `json:"before"`
 	After        sideStats         `json:"after"`
@@ -184,15 +184,18 @@ type checkStepOutput struct {
 var checkStepLegend = []string{
 	"lanes: one entry per machine group and test mode; values of different lanes are not comparable. before = up to `window` builds of the lane " +
 		"before the reported build; after = the reported build and the builds following it; both in generated_time order.",
-	"median = the level; mad = median absolute deviation: half of the builds lie within median ± mad. One noise unit = 1.4826 × mad of before.",
-	"shift = after median − before median; z = shift in noise units; after_higher_pairs_pct = share of (before build, after build) pairs where " +
+	"median = the level; mad = median absolute deviation: half of the builds lie within median ± mad. One noise unit = 1.048 × the median " +
+		"difference between two before builds, at least the smallest gap between two values.",
+	"shift = the median of (after build − before build) over all pairs; not the difference of the medians, which jumps on discrete or " +
+		"two-level series. z = shift in noise units; after_higher_pairs_pct = share of (before build, after build) pairs where " +
 		"the after build is higher: 50 no difference, 100 every after build above every before build, 0 every one below.",
 	"percentile_in_before = share of the before builds at or below the value (100: above all of them); robust_z = its distance from the before " +
 		"median in noise units. They tell whether ONE value is unusual, not whether the level moved.",
 	"verdict: step = the level moved at the reported build (≥80% of pairs one way, ≥3 standard errors from chance); step_elsewhere = it moved " +
 		"inside the window but at another build, see change_point; possible_shift = weaker evidence (≥65%, ≥2 standard errors): not noise, not " +
-		"proven; temporary_shift = moved and came back; more_spikes = same median, more outliers; no_step = before and after cannot be told " +
-		"apart; too_few_builds = not enough builds.",
+		"proven; temporary_shift = moved and came back, for at least 5 builds; more_spikes = same level, more spikes (builds beyond 3 noise " +
+		"units from the before median and beyond its 97.5th percentile, or 2.5th below); no_step = before and after cannot be told apart; " +
+		"too_few_builds = not enough builds. small_shift = a step or possible_shift under 1% of the level: sure, but small.",
 	"change_point = the split of the window into an old and a new level that fits best; the cause is in the commits after last_build_before, " +
 		"up to first_build_after. ambiguous_builds > 0: the step could not be pinned to one build.",
 	"commits: first_commit/last_commit are the ends of the change list TeamCity stored for a build (all VCS roots in one list; last_commit = the " +
@@ -202,6 +205,9 @@ var checkStepLegend = []string{
 }
 
 const (
+	defaultStepDays  = 45
+	widerStepDays    = 180 // what the default grows to for a lane that runs rarely
+	maxStepDays      = 365
 	maxStepLanes     = 5
 	stepNearBuilds   = 2 // a change point this close to the reported build cannot be told apart from it
 	aroundBuilds     = 4
@@ -211,45 +217,36 @@ const (
 )
 
 func (s *service) checkStep(ctx context.Context, _ *sdk.CallToolRequest, in checkStepInput) (*sdk.CallToolResult, checkStepOutput, error) {
+	fail := failWith[checkStepOutput]
 	if in.Project == "" {
-		return nil, checkStepOutput{}, errors.New("project is required")
+		return fail(errors.New("project is required"))
 	}
 	if in.MetricName == "" {
-		return nil, checkStepOutput{}, errors.New("metric_name is required")
+		return fail(errors.New("metric_name is required"))
 	}
 	filter := laneFilter{Machine: in.Machine, MachineGroup: in.MachineGroup, Mode: in.Mode, BuildType: in.BuildType}
 	tables, err := s.resolveTables(ctx, in.Database, in.Table)
 	if err != nil {
-		return nil, checkStepOutput{}, err
+		return fail(err)
 	}
 	window := min(max(cmp.Or(in.Window, 30), minBeforeBuilds), 100)
-	days := min(max(cmp.Or(in.Days, 45), 1), 365)
+	days := min(max(cmp.Or(in.Days, defaultStepDays), 1), maxStepDays)
 
-	current, err := s.locateBuild(ctx, tables, in.Project, in.BuildID)
+	current, previous, err := s.locatePair(ctx, tables, in.Project, in.BuildID, in.PrevBuildID)
 	if err != nil {
-		return nil, checkStepOutput{}, err
+		return fail(err)
 	}
 	out := checkStepOutput{
 		Project: in.Project, MetricName: in.MetricName, Branch: cmp.Or(in.Branch, current.Branch),
 		Source: current.Database + "." + current.Table, HowToRead: checkStepLegend, Lanes: []laneStep{},
 	}
-
-	var previous *locatedBuild
-	if in.PrevBuildID > 0 && in.PrevBuildID != in.BuildID && in.PrevBuildID <= int64(^uint32(0)) {
-		found, err := s.locateBuilds(ctx, tables, in.Project, []uint32{uint32(in.PrevBuildID)})
-		switch {
-		case err != nil:
-			out.Notes = append(out.Notes, fmt.Sprintf("prev_tc_build_id=%d could not be looked up (%v); the build before the reported one in its lane is used instead", in.PrevBuildID, err))
-		case len(found) == 0:
-			out.Notes = append(out.Notes, fmt.Sprintf("prev_tc_build_id=%d has no run of this project; the build before the reported one in its lane is used instead", in.PrevBuildID))
-		default:
-			previous = &found[0]
-		}
+	if previous == nil && in.PrevBuildID > 0 && in.PrevBuildID != in.BuildID {
+		out.Notes = append(out.Notes, fmt.Sprintf("prev_tc_build_id=%d has no run of this project; the build before the reported one in its lane is used instead", in.PrevBuildID))
 	}
 
 	seriesTables, err := filter.tables(tablesOf(tables, current.Database, current.Table))
 	if err != nil {
-		return nil, checkStepOutput{}, err
+		return fail(err)
 	}
 	query := seriesQuery{
 		project: in.Project, metric: in.MetricName, branch: out.Branch, filter: filter,
@@ -259,39 +256,21 @@ func (s *service) checkStep(ctx context.Context, _ *sdk.CallToolRequest, in chec
 		// A previous build older than the window still has to be inside it.
 		query.window.daysBefore = max(days, daysBetween(previous.Time, current.Time)+1)
 	}
-	points, capped, err := s.fetchSeries(ctx, seriesTables, query)
+	series, err := s.loadStepSeries(ctx, seriesTables, query, current, in.Days == 0)
 	if err != nil {
-		return nil, checkStepOutput{}, fmt.Errorf("check_step: %w", err)
+		return fail(err)
 	}
-	if len(points) == 0 {
-		return nil, checkStepOutput{}, s.noSeriesError(ctx, seriesTables, query)
-	}
-	if capped {
-		out.Notes = append(out.Notes, fmt.Sprintf("the window holds more than %d measurements; the ones nearest to the reported build were used. Narrow it with days, machine_group or mode.", maxSeriesRows))
-	}
-
-	points = uniqueBuilds(points)
-	lanes := groupLanes(points)
-	reportedIdx := slices.IndexFunc(lanes, func(l *lane) bool { return l.laneKey == current.lane() && l.indexOf(current.BuildID) >= 0 })
-	if reportedIdx > 0 {
-		reported := lanes[reportedIdx]
-		lanes = slices.Insert(slices.Delete(lanes, reportedIdx, reportedIdx+1), 0, reported)
-		reportedIdx = 0
-	}
-
-	// Judge every lane at the reported build: at its position in its own lane, at its time elsewhere.
-	judged := make([]laneJudgement, 0, len(lanes))
-	for i, l := range lanes {
-		split := l.firstAtOrAfter(current.Time)
-		if i == reportedIdx {
-			split = l.indexOf(current.BuildID)
-		}
-		judged = append(judged, judgeLane(l, split, window))
-	}
+	out.Notes = append(out.Notes, series.notes...)
+	points := series.points
+	judged, skipped := judgeStepLanes(series, current, previous, window)
 
 	var reportedLane *laneJudgement
-	if reportedIdx == 0 {
+	if series.hasReported {
 		reportedLane = &judged[0]
+		if reportedLane.verdict == verdictTooFew && max(series.window.daysBefore, series.window.daysAfter) < maxStepDays {
+			out.Notes = append(out.Notes, fmt.Sprintf("the lane of the reported build holds too few builds within %s; if it runs rarely, pass a larger days (max %d)",
+				series.window.describe(), maxStepDays))
+		}
 	} else {
 		out.Notes = append(out.Notes, fmt.Sprintf("the reported build %d recorded no %q value matching the filters (it ran on %s); "+
 			"every lane is split at its time, %s, and its own value is not positioned", current.BuildID, in.MetricName, current.lane(), current.Time))
@@ -328,14 +307,10 @@ func (s *service) checkStep(ctx context.Context, _ *sdk.CallToolRequest, in chec
 		}
 	}
 
-	var skipped []string
 	for i := range judged {
-		j := &judged[i]
-		if i != reportedIdx && (len(out.Lanes) >= maxStepLanes || j.verdict == verdictTooFew) {
-			skipped = append(skipped, fmt.Sprintf("%s (%d builds)", j.lane.laneKey, len(j.lane.points)))
-			continue
+		if j := &judged[i]; j.shown {
+			out.Lanes = append(out.Lanes, renderLane(j, j == reportedLane, current, previousPoint, commits))
 		}
-		out.Lanes = append(out.Lanes, renderLane(j, i == reportedIdx, current, previousPoint, commits))
 	}
 	if len(skipped) > 0 {
 		out.Notes = append(out.Notes, "lanes not shown (too few builds around the reported build, or beyond the first "+
@@ -347,6 +322,83 @@ func (s *service) checkStep(ctx context.Context, _ *sdk.CallToolRequest, in chec
 	out.SameRevision = sameRevision(points, current, out.Reported.Current.Value, previousPoint, commits)
 	out.Answer = stepAnswer(out, reportedLane != nil)
 	return nil, out, nil
+}
+
+// stepSeries is the history a step check reads.
+type stepSeries struct {
+	points []buildPoint // one per build and lane, oldest first
+	lanes  []*lane      // the lane of the reported build first, when that build is among the points
+	// hasReported is true when lanes[0] is the lane of the reported build and holds it.
+	hasReported bool
+	window      timeWindow // the window that was read, after any widening
+	notes       []string
+}
+
+// loadStepSeries reads the history around the reported build. The default window suits a lane that
+// runs daily; with widen, a lane that holds too few builds in it gets a wider one, once. An explicit
+// `days` is taken at its word, so its caller passes widen=false.
+func (s *service) loadStepSeries(ctx context.Context, tables []tableRef, query seriesQuery, current locatedBuild, widen bool) (stepSeries, error) {
+	var series stepSeries
+	for {
+		points, capped, err := s.fetchSeries(ctx, tables, query)
+		if err != nil {
+			return stepSeries{}, fmt.Errorf("check_step: %w", err)
+		}
+		if len(points) == 0 {
+			return stepSeries{}, s.noSeriesError(ctx, tables, query)
+		}
+		lanes := groupLanes(points)
+		reportedIdx := slices.IndexFunc(lanes, func(l *lane) bool { return l.laneKey == current.lane() && l.indexOf(current.BuildID) >= 0 })
+		series.points, series.lanes, series.hasReported, series.window = points, moveLaneFirst(lanes, reportedIdx), reportedIdx >= 0, query.window
+
+		first := series.lanes[0]
+		split := series.splitOf(0, current)
+		if wider, note := s.widerWindow(query.window, split, len(first.points)-split); widen && note != "" {
+			series.notes = append(series.notes, note)
+			query.window, widen = wider, false
+			continue
+		}
+		if capped {
+			series.notes = append(series.notes, fmt.Sprintf("the window holds more than %d measurements; the ones nearest to the reported build were used. Narrow it with days, machine_group or mode.", maxSeriesRows))
+		}
+		return series, nil
+	}
+}
+
+// splitOf is where lane i is split: at the reported build in its own lane, at its time elsewhere.
+func (series stepSeries) splitOf(i int, current locatedBuild) int {
+	if i == 0 && series.hasReported {
+		return series.lanes[0].indexOf(current.BuildID)
+	}
+	return series.lanes[i].firstAtOrAfter(current.Time)
+}
+
+// judgeStepLanes judges the lanes at the reported build. Only the lanes the answer can use are
+// judged: the reported one, the one of the previous build (its before window positions that build),
+// and the first maxStepLanes that hold enough builds to have a level on both sides. It returns the
+// judged lanes in the order of the series, and the names of the lanes that the answer leaves out.
+func judgeStepLanes(series stepSeries, current locatedBuild, previous *locatedBuild, window int) ([]laneJudgement, []string) {
+	judged := make([]laneJudgement, 0, min(len(series.lanes), maxStepLanes+1))
+	var skipped []string
+	shown := 0
+	for i, l := range series.lanes {
+		reported := i == 0 && series.hasReported
+		needed := reported || (previous != nil && l.laneKey == previous.lane())
+		full := shown >= maxStepLanes
+		name := fmt.Sprintf("%s (%d builds)", l.laneKey, len(l.points))
+		if !needed && (full || len(l.points) < minBeforeBuilds+minAfterBuilds) {
+			skipped = append(skipped, name)
+			continue
+		}
+		j := judgeLane(l, series.splitOf(i, current), window)
+		if j.shown = reported || (!full && j.verdict != verdictTooFew); j.shown {
+			shown++
+		} else {
+			skipped = append(skipped, name)
+		}
+		judged = append(judged, j)
+	}
+	return judged, skipped
 }
 
 // noSeriesError explains a window without a single measurement of a project whose build exists: the
@@ -371,6 +423,43 @@ func (s *service) noSeriesError(ctx context.Context, tables []tableRef, q series
 		msg += "The metric name must match exactly; list the real ones with search_metric_names(project, name_contains=...)"
 	}
 	return errors.New(msg)
+}
+
+// widerWindow widens the default window on the side where the lane of the reported build holds too
+// few builds to show a level: `before` builds precede the build, `after` start with it. The side
+// after the build is widened only when the window ended in the past: a build of this week has no
+// later builds anywhere. The note says what was done; it is empty when the window stays.
+func (s *service) widerWindow(w timeWindow, before, after int) (timeWindow, string) {
+	wider := w
+	if before < minBeforeBuilds {
+		wider.daysBefore = max(w.daysBefore, widerStepDays)
+	}
+	if center, err := time.Parse(stampLayout, w.center); after < minAfterBuilds && err == nil &&
+		s.now().Sub(center.AddDate(0, 0, w.daysAfter)) > 24*time.Hour {
+		wider.daysAfter = max(w.daysAfter, widerStepDays)
+	}
+	if wider == w {
+		return w, ""
+	}
+	return wider, fmt.Sprintf("only %d build(s) of the lane before the reported build and %d from it on lie within %s, "+
+		"so the window was widened to %s; pass days to set it yourself", before, after, w.describe(), wider.describe())
+}
+
+// stampRange is a closed range of generated_time stamps. Stamps of one layout order as text the way
+// they order in time, so a membership test parses nothing.
+type stampRange struct{ from, to string }
+
+// daysAround is the range of the stamps within `days` days of a stamp; the stamp alone when it is unreadable.
+func daysAround(stamp string, days int) stampRange {
+	at, err := time.Parse(stampLayout, stamp)
+	if err != nil {
+		return stampRange{from: stamp, to: stamp}
+	}
+	return stampRange{from: at.AddDate(0, 0, -days).Format(stampLayout), to: at.AddDate(0, 0, days).Format(stampLayout)}
+}
+
+func (r stampRange) holds(stamp string) bool {
+	return r.from <= stamp && stamp <= r.to
 }
 
 // daysBetween is the whole number of days from one stamp to a later one, 0 when either is unreadable.
@@ -425,9 +514,12 @@ type laneJudgement struct {
 	spikesBefore, spikesAfter int
 	// run is the number of consecutive builds, starting at the reported one, that stayed on its
 	// side: a pulse that ends inside the after window. 0 when the builds show no such pulse.
-	run int
+	// lateReturn is such a run whose end is too near the end of the window to be a return: the
+	// few builds after it are back at the baseline, which a handful of builds cannot prove.
+	run, lateReturn int
 
 	verdict string
+	shown   bool // the lane is part of the answer
 }
 
 func (j *laneJudgement) before() []buildPoint { return j.lane.points[j.lo:j.split] }
@@ -465,9 +557,13 @@ func judgeLane(l *lane, split, window int) laneJudgement {
 	if len(before) >= minBeforeBuilds {
 		j.spikesBefore = countBeyond(before, j.at.before, j.direction)
 		j.spikesAfter = countBeyond(after, j.at.before, j.direction)
-		j.run = pulseLength(after, j.at.before, j.direction)
+		if run, confirmed := pulseLength(after, j.at.before, j.direction); confirmed {
+			j.run = run
+		} else {
+			j.lateReturn = run
+		}
 	}
-	j.judgePersistence(after)
+	j.judgePersistence(before, after)
 	j.verdict = j.decide(len(before), len(after))
 	return j
 }
@@ -507,15 +603,24 @@ func (j *laneJudgement) locateChange(window []float64) {
 const (
 	pulseSpikes = 3
 	pulseBuilds = 8
+
+	// minReturnBuilds is the fewest builds that can show a return to the baseline. A level change
+	// at the end of a window cannot be told from a few low builds of the new level: three builds
+	// "back" after 27 at a new level were a persistent regression in production.
+	minReturnBuilds = 5
 )
 
 // pulseLength returns how many builds a pulse starting at the first of the given builds lasted: the
 // values left the baseline on the given side for a while and then came back to it. 0 when they did
-// not leave it for long enough, or never came back (that is a step, not a pulse).
-func pulseLength(after []float64, baseline distribution, direction float64) int {
+// not leave it for long enough, or never came back (that is a step, not a pulse). The bool says
+// whether the return is confirmed: the builds back at the baseline are at least minReturnBuilds and
+// at least half as many as the pulse lasted. Without it the pulse is a step that may have been
+// fixed near the end of the window.
+func pulseLength(after []float64, baseline distribution, direction float64) (int, bool) {
 	spikes, beyond := 0, 0
+	limit := baseline.spikeLimit(direction)
 	for _, v := range after {
-		if countBeyond([]float64{v}, baseline, direction) == 0 {
+		if (v-limit)*direction <= 0 {
 			break
 		}
 		spikes++
@@ -533,36 +638,40 @@ func pulseLength(after []float64, baseline distribution, direction float64) int 
 	case beyond >= pulseBuilds:
 		run = beyond
 	}
-	if run == 0 || len(after)-run < minAfterBuilds {
-		return 0
+	back := len(after) - run
+	if run == 0 || back < minAfterBuilds {
+		return 0, false
 	}
 	// Back at the baseline: the builds after the pulse sit within one noise unit of it, and kept at
 	// most a third of the excursion. A small persistent step fails the second condition.
 	left := math.Abs(medianOf(after[run:]) - baseline.median)
 	if left > baseline.sigma() || 3*left > math.Abs(medianOf(after[:run])-baseline.median) {
-		return 0
+		return 0, false
 	}
-	return run
+	return run, back >= max(minReturnBuilds, run/2)
 }
 
 // judgePersistence looks at the newest third of the after window: a shift that is still there
-// persists, one that is gone has returned.
-func (j *laneJudgement) judgePersistence(after []float64) {
+// persists, one that is gone has returned. A return takes minReturnBuilds builds to show.
+func (j *laneJudgement) judgePersistence(before, after []float64) {
 	switch {
 	case j.at.strength == shiftNone || j.at.shift == 0:
 		j.persistence = "no shift at the reported build to persist"
 	case len(after) < 2*minAfterBuilds:
 		j.persistence = fmt.Sprintf("unknown: only %d build(s) since the reported one", len(after))
 	default:
-		j.latestBuilds = min(max(len(after)/3, minAfterBuilds), 10)
-		j.latestMedian = medianOf(after[len(after)-j.latestBuilds:])
-		switch kept := (j.latestMedian - j.at.before.median) / j.at.shift; {
+		j.latestBuilds = min(max(len(after)/3, min(minReturnBuilds, len(after)/2)), 10)
+		latest := after[len(after)-j.latestBuilds:]
+		j.latestMedian = medianOf(latest)
+		switch kept := shiftBetween(before, latest) / j.at.shift; {
 		case kept >= 0.5:
 			j.persistence = persists
-		case kept <= 0.25:
-			j.persistence = returned
-		default:
+		case kept > 0.25:
 			j.persistence = fading
+		case j.latestBuilds < minReturnBuilds:
+			j.persistence = fmt.Sprintf("unknown: the newest %d build(s) are back near the level before, too few to call a return", j.latestBuilds)
+		default:
+			j.persistence = returned
 		}
 	}
 }
@@ -578,7 +687,8 @@ func (j *laneJudgement) decide(before, after int) string {
 		return verdictTooFew
 	case j.changeClear && j.changeOffset() != 0:
 		return verdictElsewhere
-	case j.run > 0, j.at.strength != shiftNone && j.persistence == returned:
+	case j.run > 0 && j.persistence != persists, j.at.strength != shiftNone && j.persistence == returned:
+		// A shift that persists in the newest builds is no pulse, whatever the builds in between did.
 		return verdictTemporary
 	case j.at.strength == shiftClear, j.changeClear:
 		return verdictStep
@@ -591,14 +701,17 @@ func (j *laneJudgement) decide(before, after int) string {
 	}
 }
 
-// stepCommits reads the commits the answer shows: both ends of the change list for every build that
-// can be a row or a same-revision twin, the full lists for the reported pair and for the change point
-// of its lane, which are the only ones compared commit by commit.
+// stepCommits reads the commits the answer shows, in one lookup: both ends of the change list for
+// every build that can be a row or a same-revision twin, the full lists for the reported pair and
+// for the change point of its lane, which are the only ones compared commit by commit.
 func (s *service) stepCommits(ctx context.Context, current locatedBuild, points []buildPoint, judged []laneJudgement, reportedLane *laneJudgement, previous *buildPoint) (commitIndex, string) {
 	var shown, compared []buildPoint
+	nearCurrent, nearPrevious := daysAround(current.Time, revisionDays), stampRange{}
+	if previous != nil {
+		nearPrevious = daysAround(previous.Time, revisionDays)
+	}
 	for _, p := range points {
-		if p.BuildID == current.BuildID || daysBetween(p.Time, current.Time) <= revisionDays ||
-			(previous != nil && daysBetween(p.Time, previous.Time) <= revisionDays) {
+		if p.BuildID == current.BuildID || nearCurrent.holds(p.Time) || (previous != nil && nearPrevious.holds(p.Time)) {
 			shown = append(shown, p)
 		}
 	}
@@ -615,18 +728,12 @@ func (s *service) stepCommits(ctx context.Context, current locatedBuild, points 
 		}
 	}
 	if previous != nil {
-		shown = append(shown, *previous)
 		compared = append(compared, *previous)
 	}
-	commits, err := s.fetchCommitsOf(ctx, shown, false)
+	commits, err := s.fetchCommitsOf(ctx, shown, compared)
 	if err != nil {
 		return commitIndex{}, fmt.Sprintf("the commit lookup failed (%v): commits and same-revision builds are unknown, not absent", err)
 	}
-	full, err := s.fetchCommitsOf(ctx, compared, true)
-	if err != nil {
-		return commits, fmt.Sprintf("the change lists of the reported pair could not be read (%v): new_commits is not computed", err)
-	}
-	maps.Copy(commits, full)
 	return commits, ""
 }
 
@@ -752,7 +859,8 @@ func newSideStats(points []buildPoint, d distribution) sideStats {
 func renderLane(j *laneJudgement, reported bool, current locatedBuild, previous *buildPoint, commits commitIndex) laneStep {
 	out := laneStep{
 		MachineGroup: j.lane.Group, Mode: j.lane.Mode, ReportedLane: reported, Verdict: j.verdict,
-		Before: newSideStats(j.before(), j.at.before), After: newSideStats(j.after(), j.at.after),
+		SmallShift: (j.verdict == verdictStep || j.verdict == verdictPossible) && j.at.small(),
+		Before:     newSideStats(j.before(), j.at.before), After: newSideStats(j.after(), j.at.after),
 	}
 	if len(j.lane.points) > 0 {
 		out.OS = machineOS(j.lane.points[0].Machine, j.lane.Group)
@@ -768,8 +876,8 @@ func renderLane(j *laneJudgement, reported bool, current locatedBuild, previous 
 		out.Persistence = &persistenceStats{
 			State:        j.persistence,
 			BeyondMedian: fmt.Sprintf("%d of %d %s", j.beyond, j.at.after.n, sideWord(j.direction)),
-			Spikes: fmt.Sprintf("builds more than %g noise units %s the before median: %d of %d before, %d of %d after",
-				spikeThreshold, sideWord(j.direction), j.spikesBefore, j.at.before.n, j.spikesAfter, j.at.after.n),
+			Spikes: fmt.Sprintf("spikes %s: %d of %d before, %d of %d after",
+				sideWord(j.direction), j.spikesBefore, j.at.before.n, j.spikesAfter, j.at.after.n),
 		}
 		if j.latestBuilds > 0 {
 			latest := roundStat(j.latestMedian)
@@ -851,6 +959,15 @@ func sideWord(direction float64) string {
 	return "above"
 }
 
+// spikeWords names the spikes of one side as the summaries count them.
+func spikeWords(direction float64) string {
+	percentile := 100 * (1 - spikeTail)
+	if direction < 0 {
+		percentile = 100 * spikeTail
+	}
+	return fmt.Sprintf("more than %g noise units %s the before median and %s its %gth percentile", spikeThreshold, sideWord(direction), sideWord(direction), percentile)
+}
+
 func changePosition(offset, ambiguous int) string {
 	switch {
 	case ambiguous > 0:
@@ -880,7 +997,22 @@ func pct(change, base float64) string {
 
 func laneSummaryText(j *laneJudgement, out laneStep) string {
 	b, a := j.at.before, j.at.after
-	levels := fmt.Sprintf("median %s → %s (%s) over %d builds before and %d after", num(b.median), num(a.median), pct(j.at.shift, b.median), b.n, a.n)
+	levels := fmt.Sprintf("median %s → %s (shift %s) over %d builds before and %d after", num(b.median), num(a.median), pct(j.at.shift, b.median), b.n, a.n)
+	// A return that the end of the window cannot confirm stays a step, with the doubt spelled out.
+	late := ""
+	if j.lateReturn > 0 && j.split+j.lateReturn < j.hi {
+		back := j.lane.points[j.split+j.lateReturn]
+		late = fmt.Sprintf(" POSSIBLY FIXED near the end of the window: the newest %d build(s), from build %d (%s) on, are back near the before median; "+
+			"that is too few to call a return after %d build(s) away from it — check again when more builds exist.",
+			j.hi-j.split-j.lateReturn, back.BuildID, back.Time, j.lateReturn)
+	}
+	small := ""
+	if out.SmallShift {
+		small = fmt.Sprintf(", clear but small (%s of the level: decide by the metric whether that matters)", strings.TrimPrefix(pct(math.Abs(j.at.shift), b.median), "+"))
+		if j.verdict == verdictPossible {
+			small = strings.Replace(small, "clear but small", "and small", 1)
+		}
+	}
 	noise := fmt.Sprintf("noise unit %s (%s of the level)", num(b.sigma()), strings.TrimPrefix(pct(b.sigma(), b.median), "+"))
 	pairs := fmt.Sprintf("an after build is higher than a before build in %.0f%% of pairs", 100*j.at.sep)
 	change := ""
@@ -891,8 +1023,8 @@ func laneSummaryText(j *laneJudgement, out laneStep) string {
 	}
 	switch j.verdict {
 	case verdictStep:
-		return fmt.Sprintf("STEP: %s; %s, %s; %d of %d builds from the reported one on are %s the before median; persistence: %s.%s",
-			levels, noise, pairs, j.beyond, a.n, sideWord(j.direction), j.persistence, change)
+		return fmt.Sprintf("STEP%s: %s; %s, %s; %d of %d builds from the reported one on are %s the before median; persistence: %s.%s%s",
+			small, levels, noise, pairs, j.beyond, a.n, sideWord(j.direction), j.persistence, change, late)
 	case verdictElsewhere:
 		return fmt.Sprintf("STEP, BUT NOT AT THE REPORTED BUILD: %s.%s The commits of the reported build are not the cause of this level change; "+
 			"look between the two bracketing builds.", levels, change)
@@ -906,11 +1038,11 @@ func laneSummaryText(j *laneJudgement, out laneStep) string {
 		return fmt.Sprintf("TEMPORARY: the values moved at the reported build and came back: %s, but the newest %d builds have median %s, "+
 			"back near the level before — look for a revert or a fix inside the after window.%s", levels, j.latestBuilds, num(j.latestMedian), change)
 	case verdictPossible:
-		return fmt.Sprintf("POSSIBLE SHIFT, weak evidence: %s; %s, %s; persistence: %s. Not noise and not proven: "+
-			"more builds, same-revision builds or sibling tests are needed to decide.%s", levels, noise, pairs, j.persistence, change)
+		return fmt.Sprintf("POSSIBLE SHIFT, weak evidence%s: %s; %s, %s; persistence: %s. Not noise and not proven: "+
+			"more builds, same-revision builds or sibling tests are needed to decide.%s%s", small, levels, noise, pairs, j.persistence, change, late)
 	case verdictSpikes:
-		return fmt.Sprintf("MORE SPIKES, same level: %s, but builds more than %g noise units %s the before median went from %d of %d to %d of %d.",
-			levels, spikeThreshold, sideWord(j.direction), j.spikesBefore, b.n, j.spikesAfter, a.n)
+		return fmt.Sprintf("MORE SPIKES, same level: %s, but builds %s went from %d of %d to %d of %d.",
+			levels, spikeWords(j.direction), j.spikesBefore, b.n, j.spikesAfter, a.n)
 	case verdictTooFew:
 		return strings.TrimSpace(fmt.Sprintf("TOO FEW BUILDS to judge a level: %d before and %d from the reported build on (at least %d and %d are needed).%s",
 			b.n, a.n, minBeforeBuilds, minAfterBuilds, change))
@@ -957,7 +1089,7 @@ func confoundNotes(j *laneJudgement, current locatedBuild, previous *buildPoint)
 
 // sameRevision lists the other builds that ran the code of the reported pair. value is the reported
 // value of each build, nil when it is unknown. points holds one measurement per build and lane (see
-// uniqueBuilds), so a build that reported the metric several times counts as one twin.
+// fetchSeries), so a build that reported the metric several times counts as one twin.
 func sameRevision(points []buildPoint, current locatedBuild, currentValue *float64, previous *buildPoint, commits commitIndex) *sameRevisionOut {
 	group := func(buildID, installerID uint32, lane laneKey, what string, value *float64) *revisionGroup {
 		own, ok := commits.of(buildID, installerID)
@@ -1063,8 +1195,11 @@ func stepAnswer(out checkStepOutput, hasReportedLane bool) string {
 	var others []string
 	for _, l := range out.Lanes[1:] {
 		line := fmt.Sprintf("%s / %s: %s", l.MachineGroup, l.Mode, l.Verdict)
+		if l.SmallShift {
+			line += ", small"
+		}
 		if l.Shift != nil {
-			line += fmt.Sprintf(" (median %s → %s, %+.1f%%)", num(l.Before.Median), num(l.After.Median), l.Shift.Pct)
+			line += fmt.Sprintf(" (median %s → %s, shift %+.1f%%)", num(l.Before.Median), num(l.After.Median), l.Shift.Pct)
 		}
 		others = append(others, line)
 	}

@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -209,7 +210,7 @@ func TestSearchMetricValues_OldParametersStillWork(t *testing.T) {
 		rows: [][]any{{"perfintDev", "idea", linuxGroup, "split", "2026-09-24", uint32(4), 900.0, 880.0, 930.0, uint64(1)}},
 		verify: func(sql string, args []any) error {
 			for _, want := range []string{
-				"from perfintDev.idea array join `measures.name` as m_name, `measures.value` as m_value where project = ? and m_name = ?",
+				"from perfintDev.idea array join `measures.name` as m_name, `measures.value` as m_value where project = ? and has(`measures.name`, ?) and m_name = ?",
 				"and generated_time > subtractDays(now(), ?)", "and branch = ?", "and machine like ?", "and mode = ?",
 				"order by day desc limit ?",
 			} {
@@ -220,7 +221,7 @@ func TestSearchMetricValues_OldParametersStillWork(t *testing.T) {
 			if strings.Contains(sql, "perfintDev.ide ") {
 				return errors.New("database/table must restrict the scan")
 			}
-			want := []any{"perfintDev", "idea", stepProject, stepMetric, 45, "263", "intellij-linux-performance-aws%", "split", 60}
+			want := []any{"perfintDev", "idea", stepProject, stepMetric, stepMetric, 45, "263", "intellij-linux-performance-aws%", "split", 60}
 			if !slices.Equal(args, want) {
 				return fmt.Errorf("args = %v, want %v", args, want)
 			}
@@ -528,6 +529,10 @@ func TestSearchMetricValues_SizeBudgetCutIsNoted(t *testing.T) {
 	if out.Count >= total || out.Count < 50 {
 		t.Fatalf("count = %d: the answer must be cut by size, not emptied", out.Count)
 	}
+	// The budget is what the rows really take in the answer, not an estimate of it.
+	if encoded, err := json.Marshal(out.Groups[0].Rows); err != nil || len(encoded) > rowsByteBudget || len(encoded) < rowsByteBudget*9/10 {
+		t.Errorf("the rows take %d bytes, want just under the budget of %d (%v)", len(encoded), rowsByteBudget, err)
+	}
 	notes := joinNotes(out.Notes)
 	for _, want := range []string{fmt.Sprintf("TRUNCATED at %d rows, the size budget of one answer", out.Count), fmt.Sprintf("%d of %d matching rows", out.Count, total), "from/to", `aggregate="daily"`} {
 		if !strings.Contains(notes, want) {
@@ -772,9 +777,14 @@ func TestListBuilds_SameRevisionOnly(t *testing.T) {
 		fakeQueryResult{rows: [][]any{h.locateRow(t, 1300)}},
 		fakeQueryResult{
 			rows: h.series,
-			verify: func(sql string, _ []any) error {
+			verify: func(sql string, args []any) error {
 				if strings.Contains(sql, "machine like") || strings.Contains(sql, "mode = ?") {
 					return errors.New("twins are looked for in every lane")
+				}
+				// Every build of the window costs a commit lookup, and twins run within days.
+				centre := h.locateRow(t, 1300)[7]
+				if i := slices.Index(args, centre); i < 0 || !slices.Equal(args[i:i+4], []any{centre, revisionDays, centre, revisionDays}) {
+					return fmt.Errorf("twins are looked for within %d days of the build: %v", revisionDays, args)
 				}
 				return nil
 			},
@@ -796,7 +806,7 @@ func TestListBuilds_SameRevisionOnly(t *testing.T) {
 	if lane := out.Lanes[1]; lane.MachineGroup != windowsGroup || len(lane.Builds) != 1 || lane.Builds[0].BuildID != 9001 {
 		t.Errorf("other lane = %+v", lane)
 	}
-	if notes := joinNotes(out.Notes); !strings.Contains(notes, "3 build(s) of this project end at commit rev-A") || !strings.Contains(notes, "1 of them in the lane of build 1300") {
+	if notes := joinNotes(out.Notes); !strings.Contains(notes, "3 build(s) of this project end at commit rev-A within 3 day(s) of build 1300, 1 of them in its lane") {
 		t.Errorf("notes = %q", notes)
 	}
 }
@@ -838,6 +848,57 @@ func TestListBuilds_ByDateShowsEveryLaneWithinTheBudget(t *testing.T) {
 	}
 }
 
+// Without a build nothing says which table holds the project: a lookup that reads no measures finds
+// it, and the series is read from that table alone.
+func TestListBuilds_ByDateReadsOnlyTheTablesOfTheProject(t *testing.T) {
+	t.Parallel()
+	h := stepHistory()
+	cs := newTestClient(t, []tableRef{devIde, devIdea},
+		fakeQueryResult{
+			rows: [][]any{{"perfintDev", "idea"}},
+			verify: func(sql string, args []any) error {
+				if strings.Contains(sql, "array join") || strings.Contains(sql, "measures") || strings.Count(sql, " limit 1") != 2 {
+					return fmt.Errorf("the table lookup must read no measures and one row per table: %s", sql)
+				}
+				if !slices.Contains(args, stepProject) || !slices.Contains(args, defaultBranch) || !slices.Contains(args, "2026-09-08 00:00:00") {
+					return fmt.Errorf("the table lookup takes the project, the branch and the window: %v", args)
+				}
+				return nil
+			},
+		},
+		fakeQueryResult{
+			rows: h.series,
+			verify: func(sql string, _ []any) error {
+				if strings.Contains(sql, "perfintDev.ide ") || !strings.Contains(sql, "perfintDev.idea ") {
+					return fmt.Errorf("the series must be read from the table of the project only: %s", sql)
+				}
+				return nil
+			},
+		},
+		fakeQueryResult{},
+	)
+
+	var out listBuildsOutput
+	callToolOK(t, cs, "list_builds", map[string]any{"project": stepProject, "metric_name": stepMetric, "date": "2026-09-08"}, &out)
+	if len(out.Lanes) != 1 || out.Lanes[0].Table != "idea" {
+		t.Fatalf("lanes = %+v", out.Lanes)
+	}
+}
+
+func TestListBuilds_ByDateOfAnUnknownProjectSuggestsProjects(t *testing.T) {
+	t.Parallel()
+	cs := newTestClient(t, []tableRef{devIde, devIdea},
+		fakeQueryResult{}, // no table holds the project
+		fakeQueryResult{rows: [][]any{{stepProject}, {"spring_boot/completion"}}},
+	)
+	msg := errorText(t, callTool(t, cs, "list_builds", map[string]any{"project": "intellij_commit/findUsage/Library_getNam", "metric_name": stepMetric, "date": "2026-09-08"}, nil))
+	for _, want := range []string{"has no run on branch=\"master\"", "similar name", stepProject} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("error misses %q: %s", want, msg)
+		}
+	}
+}
+
 func TestListBuilds_RequiresACentre(t *testing.T) {
 	t.Parallel()
 	cs := newTestClient(t, []tableRef{anyTable})
@@ -856,14 +917,19 @@ func TestListBuilds_RequiresACentre(t *testing.T) {
 
 // --- compare_siblings ----------------------------------------------------------------
 
-// siblingQueryRow is a row of the sibling aggregate: project_name, builds_before, median_before,
-// q1_before, q3_before, builds_after, median_after, in_current, value_current, in_previous, value_previous.
-func siblingQueryRow(project string, before uint32, medianBefore, iqr float64, after uint32, medianAfter float64, inPair bool) []any {
-	flag := uint8(0)
-	if inPair {
-		flag = 1
+// siblingQueryRow is a row of the sibling query: project_name, values_before, values_after, in_current,
+// value_current, in_previous, value_previous. inPair says that the project ran in both builds of the
+// reported pair: its values there are the last one before and the first one after.
+func siblingQueryRow(project string, before, after []float64, inPair bool) []any {
+	if !inPair {
+		return []any{project, before, after, uint8(0), 0.0, uint8(0), 0.0}
 	}
-	return []any{project, before, medianBefore, medianBefore - iqr/2, medianBefore + iqr/2, after, medianAfter, flag, medianAfter, flag, medianBefore}
+	return []any{project, before, after, uint8(1), after[0], uint8(1), before[len(before)-1]}
+}
+
+// level is 30 builds scattered ±20 around a level.
+func level(seed uint32, around float64) []float64 {
+	return noisy(seed, 30, around, 20)
 }
 
 func TestCompareSiblings_SiblingsOfTheSameBuild(t *testing.T) {
@@ -873,27 +939,38 @@ func TestCompareSiblings_SiblingsOfTheSameBuild(t *testing.T) {
 		fakeQueryResult{rows: [][]any{h.locateRow(t, 1300)}},
 		fakeQueryResult{
 			rows: [][]any{
-				siblingQueryRow("intellij_commit/findUsages/Application_runReadAction", 30, 2400, 40, 30, 2405, true),
-				siblingQueryRow(stepProject, 30, 1800, 40, 30, 2050, true),
-				siblingQueryRow("intellij_commit/findUsages/String_toString", 30, 2100, 40, 30, 2350, true),
-				siblingQueryRow("intellij_commit/findUsages/Rare", 2, 500, 10, 1, 900, false),
-				siblingQueryRow("intellij_commit/findUsages/New", 0, 0, 0, 4, 700, false),
+				siblingQueryRow("intellij_commit/findUsages/Application_runReadAction", level(1, 2400), level(2, 2405), true),
+				siblingQueryRow(stepProject, level(3, 1800), level(4, 2050), true),
+				siblingQueryRow("intellij_commit/findUsages/String_toString", level(5, 2100), level(6, 2350), true),
+				siblingQueryRow("intellij_commit/findUsages/Rare", []float64{500, 505}, []float64{900}, false),
+				siblingQueryRow("intellij_commit/findUsages/New", nil, []float64{700, 705, 695, 700}, false),
 				// A count that was 0 in every build before and 4 in every build after.
-				siblingQueryRow("intellij_commit/findUsages/FromZero", 30, 0, 0, 30, 4, false),
+				siblingQueryRow("intellij_commit/findUsages/FromZero", slices.Repeat([]float64{0}, 30), slices.Repeat([]float64{4}, 30), false),
+				// Half of the noise amplitude: visible in the ranks, not separated.
+				siblingQueryRow("intellij_commit/findUsages/Slightly", noisy(3, 30, 1800, 60), noisy(4, 30, 1825, 60), false),
 			},
 			verify: func(sql string, args []any) error {
 				for _, want := range []string{
 					"project in (select distinct project from perfintDev.idea where tc_build_id = 1300",
-					"quantileExactIf(0.5)(value, build_id < 1300)", "quantileExactIf(0.5)(value, build_id >= 1300)",
+					// A sibling is split at its own run in the reported build, else at the time of the
+					// reported run: by generated_time, as check_step does, and not by build id.
+					"if(countIf(build_id = 1300) > 0, minIf(gen_time, build_id = 1300), toDateTime(?)) as split_time",
+					"arrayFilter(p -> p.1 < split_time, points), -30)", "arrayFilter(p -> p.1 >= split_time, points), 1, 30)",
 					"maxIf(value, build_id = 1290)", "and (machine like 'intellij-linux-performance-aws-i-%'", "and mode = ?",
-					"where m_name = ? and branch = ?", "group by project_name",
+					"where has(`measures.name`, ?) and m_name = ? and branch = ?", "group by project_name, build_id", "group by project_name)",
 				} {
 					if !strings.Contains(sql, want) {
 						return fmt.Errorf("sql misses %q: %s", want, sql)
 					}
 				}
+				if strings.Contains(sql, "build_id < 1300") || strings.Contains(sql, "build_id >= 1300") {
+					return fmt.Errorf("the sides must not be split by build id: %s", sql)
+				}
 				if got, want := strings.Count(sql, "?"), len(args); got != want {
 					return fmt.Errorf("%d placeholders, %d args", got, want)
+				}
+				if args[0] != h.locateRow(t, 1300)[7] {
+					return fmt.Errorf("the first argument is the time of the reported run: %v", args)
 				}
 				return nil
 			},
@@ -902,31 +979,35 @@ func TestCompareSiblings_SiblingsOfTheSameBuild(t *testing.T) {
 
 	var out compareSiblingsOutput
 	callToolOK(t, cs, "compare_siblings", map[string]any{"project": stepProject, "metric_name": stepMetric, "tc_build_id": 1300, "prev_tc_build_id": 1290}, &out)
-	if out.MachineGroup != linuxGroup || out.Mode != "default" || out.Count != 5 || !strings.Contains(out.Family, "TeamCity build 1300") {
+	if out.MachineGroup != linuxGroup || out.Mode != "default" || out.Count != 6 || !strings.Contains(out.Family, "TeamCity build 1300") {
 		t.Fatalf("out = %+v", out)
 	}
-	if r := out.Reported; r == nil || r.Moved != movedUp || r.ShiftPct != 13.9 || r.NoisePct != 2.2 || r.PairDeltaPct == nil || *r.PairDeltaPct != 13.9 {
-		t.Errorf("reported = %+v", out.Reported)
+	r := out.Reported
+	if r == nil || r.Moved != movedUp || r.BuildsBefore != 30 || r.BuildsAfter != 30 || r.PairsHigher != 100 || r.PairDeltaPct == nil {
+		t.Fatalf("reported = %+v", out.Reported)
 	}
-	// The siblings that moved come first, then the flat ones, then those without enough builds.
+	if r.ShiftPct < 13 || r.ShiftPct > 15 || r.NoisePct <= 0 || r.NoisePct > 2 {
+		t.Errorf("reported: shift %v%%, noise %v%%", r.ShiftPct, r.NoisePct)
+	}
+	// The siblings that moved come first, then the possible ones, the flat ones, and those without enough builds.
 	moved := make([]string, 0, len(out.Siblings))
 	for _, s := range out.Siblings {
 		moved = append(moved, s.Moved)
 	}
-	if !slices.Equal(moved, []string{movedUp, movedUp, movedFlat, movedTooFew, movedTooFew}) {
+	if !slices.Equal(moved, []string{movedUp, movedUp, movedPossiblyUp, movedFlat, movedTooFew, movedTooFew}) {
 		t.Errorf("order = %v", moved)
 	}
-	if up := out.Siblings[0]; up.Project != "intellij_commit/findUsages/String_toString" || up.ShiftPct != 11.9 || *up.ValuePrev != 2100 || *up.ValueCurrent != 2350 {
+	if up := out.Siblings[0]; up.Project != "intellij_commit/findUsages/String_toString" || up.ShiftPct < 11 || up.ShiftPct > 13 || up.ValuePrev == nil || up.ValueCurrent == nil {
 		t.Errorf("sibling that moved = %+v", up)
 	}
 	// A move away from 0 has no percentage, but it is a move.
 	if zero := out.Siblings[1]; zero.Project != "intellij_commit/findUsages/FromZero" || zero.ShiftPct != 0 || zero.NoisePct != 0 || zero.MedianAfter != 4 {
 		t.Errorf("sibling that moved from 0 = %+v", zero)
 	}
-	if rare := out.Siblings[3]; rare.ValueCurrent != nil || rare.PairDeltaPct != nil {
+	if rare := out.Siblings[4]; rare.ValueCurrent != nil || rare.PairDeltaPct != nil {
 		t.Errorf("a sibling that did not run in the pair must carry no pair values: %+v", rare)
 	}
-	for _, want := range []string{"Of 5 sibling(s): 2 moved up, 0 moved down, 1 flat, 2 with too few builds", "Most siblings (2 of 3) moved up with it"} {
+	for _, want := range []string{"Of 6 sibling(s): 2 moved up, 0 moved down, 1 possibly moved, 1 flat, 2 with too few builds", "2 of 4 siblings moved up with it (1 more possibly)"} {
 		if !strings.Contains(out.Answer, want) {
 			t.Errorf("answer misses %q: %s", want, out.Answer)
 		}
@@ -939,13 +1020,13 @@ func TestCompareSiblings_FallsBackToTheFamilyByName(t *testing.T) {
 	cs := newTestClient(t, []tableRef{devIdea},
 		fakeQueryResult{rows: [][]any{h.locateRow(t, 1300)}},
 		// The build ran this project alone...
-		fakeQueryResult{rows: [][]any{siblingQueryRow(stepProject, 30, 1800, 40, 30, 2050, true)}},
+		fakeQueryResult{rows: [][]any{siblingQueryRow(stepProject, level(3, 1800), level(4, 2050), true)}},
 		// ...so the tests next to it by name are the family.
 		fakeQueryResult{
 			rows: [][]any{
-				siblingQueryRow(stepProject, 30, 1800, 40, 30, 2050, true),
-				siblingQueryRow("intellij_commit/findUsages/String_toString", 30, 2100, 40, 30, 2104, false),
-				siblingQueryRow("intellij_commit/findUsages/Application_runReadAction", 30, 2400, 40, 30, 2395, false),
+				siblingQueryRow(stepProject, level(3, 1800), level(4, 2050), true),
+				siblingQueryRow("intellij_commit/findUsages/String_toString", level(5, 2100), level(6, 2104), false),
+				siblingQueryRow("intellij_commit/findUsages/Application_runReadAction", level(1, 2400), level(2, 2395), false),
 			},
 			verify: func(sql string, args []any) error {
 				if !strings.Contains(sql, "and project like ?") || !slices.Contains(args, `intellij\_commit/findUsages/%`) {
@@ -961,7 +1042,32 @@ func TestCompareSiblings_FallsBackToTheFamilyByName(t *testing.T) {
 	if out.Count != 2 || !strings.Contains(out.Family, "intellij_commit/findUsages/...") {
 		t.Fatalf("out = %+v", out)
 	}
-	if !strings.Contains(out.Answer, "No sibling moved up with it") || !strings.Contains(out.Answer, "specific to the reported test") {
+	// Flat siblings speak for a cause of the reported test; they do not prove it.
+	if !strings.Contains(out.Answer, "No sibling moved up with it, not even weakly") || !strings.Contains(out.Answer, "specific to the reported test") ||
+		strings.Contains(out.Answer, "ruled out") {
+		t.Errorf("answer = %s", out.Answer)
+	}
+}
+
+// A sibling with a possible shift is neither a control that moved nor one that stayed.
+func TestCompareSiblings_PossibleShiftsAreNotFlat(t *testing.T) {
+	t.Parallel()
+	h := stepHistory()
+	cs := newTestClient(t, []tableRef{devIdea},
+		fakeQueryResult{rows: [][]any{h.locateRow(t, 1300)}},
+		fakeQueryResult{rows: [][]any{
+			siblingQueryRow(stepProject, level(3, 1800), level(4, 2050), true),
+			siblingQueryRow("intellij_commit/findUsages/Slightly", noisy(3, 30, 1800, 60), noisy(4, 30, 1825, 60), true),
+			siblingQueryRow("intellij_commit/findUsages/String_toString", level(5, 2100), level(6, 2104), true),
+		}},
+	)
+
+	var out compareSiblingsOutput
+	callToolOK(t, cs, "compare_siblings", map[string]any{"project": stepProject, "metric_name": stepMetric, "tc_build_id": 1300}, &out)
+	if slightly := out.Siblings[0]; slightly.Moved != movedPossiblyUp || slightly.ShiftPct <= 0 || slightly.ShiftPct > 2.5 {
+		t.Fatalf("a shift of 1.4%% that the ranks see must not be flat: %+v", slightly)
+	}
+	if !strings.Contains(out.Answer, "No sibling moved up clearly, but 1 of 2 show a possible shift that way") || strings.Contains(out.Answer, "is specific to") {
 		t.Errorf("answer = %s", out.Answer)
 	}
 }
@@ -970,9 +1076,10 @@ func TestCompareSiblings_LimitCutIsNoted(t *testing.T) {
 	t.Parallel()
 	h := stepHistory()
 	rows := make([][]any, 0, 13)
-	rows = append(rows, siblingQueryRow(stepProject, 30, 1800, 40, 30, 2050, true))
+	rows = append(rows, siblingQueryRow(stepProject, level(3, 1800), level(4, 2050), true))
 	for i := range 12 {
-		rows = append(rows, siblingQueryRow(fmt.Sprintf("intellij_commit/findUsages/Sibling%02d", i), 30, 2000, 40, 30, 2000+float64(i)*30, true))
+		// Sibling00 and Sibling01 stay at their level; the others move up, further with every index.
+		rows = append(rows, siblingQueryRow(fmt.Sprintf("intellij_commit/findUsages/Sibling%02d", i), level(uint32(50+i), 2000), level(uint32(70+i), 2000+float64(max(i-1, 0))*40), true))
 	}
 	cs := newTestClient(t, []tableRef{devIdea},
 		fakeQueryResult{rows: [][]any{h.locateRow(t, 1300)}},
@@ -991,7 +1098,7 @@ func TestCompareSiblings_LimitCutIsNoted(t *testing.T) {
 		t.Errorf("notes = %q", notes)
 	}
 	// The counts of the answer cover every sibling, not only the listed ones: 10 moved up, 2 are flat.
-	if !strings.Contains(out.Answer, "Of 12 sibling(s): 10 moved up, 0 moved down, 2 flat") || !strings.Contains(out.Answer, "Most siblings (10 of 12) moved up with it") {
+	if !strings.Contains(out.Answer, "Of 12 sibling(s): 10 moved up, 0 moved down, 0 possibly moved, 2 flat") || !strings.Contains(out.Answer, "Most siblings (10 of 12) moved up with it") {
 		t.Errorf("answer = %s", out.Answer)
 	}
 }

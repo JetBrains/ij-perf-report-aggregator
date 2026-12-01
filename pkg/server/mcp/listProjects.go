@@ -82,7 +82,7 @@ func (s *service) listProjects(ctx context.Context, _ *sdk.CallToolRequest, in l
 		if err := rows.Scan(&r.Database, &r.Table, &r.Project); err != nil {
 			return nil, listProjectsOutput{}, fmt.Errorf("scan: %w", err)
 		}
-		if bytes += 40 + len(r.Database) + len(r.Table) + len(r.Project); bytes > rowsByteBudget {
+		if bytes += jsonRowSize(r); bytes > rowsByteBudget {
 			sizeCut = true
 			break
 		}

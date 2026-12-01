@@ -152,33 +152,35 @@ type seriesQuery struct {
 	window                  timeWindow
 }
 
-// seriesColumns is the column list of perTable, in order.
-const seriesColumns = "db_name, table_name, gen_time, build_id, value, bc1, bc2, bc3, inst_id, machine_name, mode_name, build_type"
+// installerIDColumnSQL is the installer build a report row points to, 0 for tables without the link.
+func installerIDColumnSQL(r tableRef) string {
+	if r.HasInstallerID {
+		return "toUInt32(tc_installer_build_id)"
+	}
+	return "toUInt32(0)"
+}
 
 // perTable renders the query over one report table. Name and value are joined as parallel arrays:
 // indexing back into them via arrayEnumerate (`measures.name`[idx]) copies the whole array into every
 // joined row — quadratic in the measure count, and reports with thousands of measures blew past
-// max_memory_usage on a single day's data.
+// max_memory_usage on a single day's data. `has` drops the reports that do not record the metric
+// before the join expands their measures.
 func (q seriesQuery) perTable(r tableRef) (string, []any) {
 	buildComponentsExpr := absentBuildComponentsSQL
 	if r.HasBuildComponents {
 		buildComponentsExpr = correctedBuildComponentsSQL
-	}
-	installerIDExpr := "toUInt32(0) as inst_id"
-	if r.HasInstallerID {
-		installerIDExpr = "toUInt32(tc_installer_build_id) as inst_id"
 	}
 	var sb strings.Builder
 	fmt.Fprintf(&sb,
 		"select ? as db_name, ? as table_name, "+
 			"generated_time as gen_time, tc_build_id as build_id, "+
 			"toFloat64(m_value) as value, "+
-			"%s, %s, "+
+			"%s, %s as inst_id, "+
 			"toString(machine) as machine_name, %s as mode_name, %s as build_type "+
 			"from %s.%s array join `measures.name` as m_name, `measures.value` as m_value "+
-			"where project = ? and m_name = ?",
-		buildComponentsExpr, installerIDExpr, modeColumnSQL(r), buildTypeColumnSQL(r), r.Database, r.Table)
-	args := []any{r.Database, r.Table, q.project, q.metric}
+			"where project = ? and has(`measures.name`, ?) and m_name = ?",
+		buildComponentsExpr, installerIDColumnSQL(r), modeColumnSQL(r), buildTypeColumnSQL(r), r.Database, r.Table)
+	args := []any{r.Database, r.Table, q.project, q.metric, q.metric}
 	args = q.window.appendSQL(&sb, args)
 	if q.branch != "" {
 		sb.WriteString(" and branch = ?")
@@ -192,9 +194,9 @@ func (q seriesQuery) perTable(r tableRef) (string, []any) {
 // builds a day stays under it for a window of half a year.
 const maxSeriesRows = 20000
 
-// fetchSeries returns the measurements matching the query, oldest first. The bool is true when
-// maxSeriesRows cut the answer; the rows kept are then the ones nearest to the centre of the window,
-// or the newest ones when the window has no centre.
+// fetchSeries returns the measurements matching the query, oldest first, one per build and lane (see
+// uniqueBuilds). The bool is true when maxSeriesRows cut the answer; the rows kept are then the ones
+// nearest to the centre of the window, or the newest ones when the window has no centre.
 func (s *service) fetchSeries(ctx context.Context, tables []tableRef, q seriesQuery) ([]buildPoint, bool, error) {
 	innerSQL, args := buildUnion(tables, q.perTable)
 	order := "gen_time desc"
@@ -202,10 +204,8 @@ func (s *service) fetchSeries(ctx context.Context, tables []tableRef, q seriesQu
 		order = "abs(toInt64(toUnixTimestamp(gen_time)) - toInt64(toUnixTimestamp(toDateTime(?))))"
 		args = append(args, q.window.center)
 	}
-	// `distinct`: a build can be stored twice, and a duplicate would count double in every statistic.
 	sql := "select db_name, table_name, toString(gen_time) as stamp, build_id, value, bc1, bc2, bc3, inst_id, " +
-		"machine_name, mode_name, build_type from (select distinct " + seriesColumns + " from (" + innerSQL + ") as u) as d " +
-		"order by " + order + " limit ?"
+		"machine_name, mode_name, build_type from (" + innerSQL + ") as u order by " + order + " limit ?"
 	args = append(args, maxSeriesRows)
 
 	rows, err := s.db.Query(ctx, sql, args...)
@@ -229,8 +229,10 @@ func (s *service) fetchSeries(ctx context.Context, tables []tableRef, q seriesQu
 	if err := rows.Err(); err != nil {
 		return nil, false, fmt.Errorf("rows: %w", err)
 	}
+	capped := len(points) >= maxSeriesRows
 	slices.SortStableFunc(points, comparePoints)
-	return points, len(points) >= maxSeriesRows, nil
+	// A build can be stored twice, and a duplicate would count double in every statistic.
+	return uniqueBuilds(points), capped, nil
 }
 
 // comparePoints orders measurements as the dashboards and the degradation detector do: by the time
@@ -282,11 +284,12 @@ func uniqueBuilds(points []buildPoint) []buildPoint {
 	return out
 }
 
-// groupLanes splits measurements (oldest first) into lanes, largest first, one point per build.
+// groupLanes splits the measurements of fetchSeries (oldest first, one per build and lane) into
+// lanes, largest first.
 func groupLanes(points []buildPoint) []*lane {
 	index := make(map[laneKey]*lane)
 	var lanes []*lane
-	for _, p := range uniqueBuilds(points) {
+	for _, p := range points {
 		key := p.lane()
 		l, ok := index[key]
 		if !ok {
@@ -298,6 +301,15 @@ func groupLanes(points []buildPoint) []*lane {
 	}
 	slices.SortStableFunc(lanes, func(a, b *lane) int { return cmp.Compare(len(b.points), len(a.points)) })
 	return lanes
+}
+
+// moveLaneFirst puts the lane at position i in front of the others, which keep their order.
+func moveLaneFirst(lanes []*lane, i int) []*lane {
+	if i <= 0 {
+		return lanes
+	}
+	own := lanes[i]
+	return slices.Insert(slices.Delete(lanes, i, i+1), 0, own)
 }
 
 // locatedBuild says where a build recorded a project: the lane dimensions of that run.
@@ -317,20 +329,106 @@ func (b locatedBuild) lane() laneKey {
 	return laneKey{Database: b.Database, Table: b.Table, Group: b.Group, Mode: b.Mode}
 }
 
+// A build is looked up by its id, which is in no sorting key, so the lookup reads every part it is
+// not told to skip. Reported builds are nearly always recent: the lookup first reads the last
+// locateRecentDays days, which the monthly or yearly partitions of the report tables prune to, and
+// the whole history only for the builds it did not find there. What it found is remembered for
+// locateTTL, since a caller that checks a build asks for its siblings and its neighbours next.
+const (
+	locateRecentDays = 365
+	locateTTL        = 10 * time.Minute
+	locateCacheSize  = 256
+)
+
+// locateKey names one lookup: a build of a project within a set of tables.
+type locateKey struct {
+	scope, project string
+	build          uint32
+}
+
+type locateEntry struct {
+	runs  []locatedBuild
+	found time.Time
+}
+
+func (s *service) cachedRuns(key locateKey) ([]locatedBuild, bool) {
+	s.locateMu.Lock()
+	defer s.locateMu.Unlock()
+	entry, ok := s.locateCache[key]
+	if !ok || s.now().Sub(entry.found) >= locateTTL {
+		return nil, false
+	}
+	return entry.runs, true
+}
+
+func (s *service) rememberRuns(key locateKey, runs []locatedBuild) {
+	s.locateMu.Lock()
+	defer s.locateMu.Unlock()
+	if s.locateCache == nil {
+		s.locateCache = make(map[locateKey]locateEntry)
+	}
+	if len(s.locateCache) >= locateCacheSize {
+		now := s.now()
+		maps.DeleteFunc(s.locateCache, func(_ locateKey, e locateEntry) bool { return now.Sub(e.found) >= locateTTL })
+	}
+	if len(s.locateCache) >= locateCacheSize {
+		clear(s.locateCache)
+	}
+	s.locateCache[key] = locateEntry{runs: runs, found: s.now()}
+}
+
 // locateBuilds finds the runs of a project in the given builds, oldest first. It reads no measures,
-// and the project narrows the scan to its part of the sorting key, so it is the cheap way to learn
-// when and where a build ran.
+// so it is the cheap way to learn when and where a build ran. A build that is not found is not
+// remembered: its report can still arrive.
 func (s *service) locateBuilds(ctx context.Context, tables []tableRef, project string, buildIDs []uint32) ([]locatedBuild, error) {
-	perTable := func(r tableRef) (string, []any) {
-		installerIDExpr := "toUInt32(0) as inst_id"
-		if r.HasInstallerID {
-			installerIDExpr = "toUInt32(tc_installer_build_id) as inst_id"
+	scope := scannedTables(tables)
+	var out []locatedBuild
+	var missing []uint32
+	for _, id := range buildIDs {
+		if runs, ok := s.cachedRuns(locateKey{scope, project, id}); ok {
+			out = append(out, runs...)
+		} else if !slices.Contains(missing, id) {
+			missing = append(missing, id)
 		}
-		return fmt.Sprintf("select ? as db_name, ? as table_name, tc_build_id as build_id, toString(branch) as branch_name, "+
-				"toString(machine) as machine_name, %s as mode_name, %s as build_type, generated_time as gen_time, %s "+
-				"from %s.%s where project = ? and tc_build_id in ?",
-				modeColumnSQL(r), buildTypeColumnSQL(r), installerIDExpr, r.Database, r.Table),
-			[]any{r.Database, r.Table, project, buildIDs}
+	}
+	for _, days := range []int{locateRecentDays, 0} {
+		if len(missing) == 0 {
+			break
+		}
+		found, err := s.queryBuildRuns(ctx, tables, project, missing, days)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, found...)
+		byBuild := make(map[uint32][]locatedBuild)
+		for _, b := range found {
+			byBuild[b.BuildID] = append(byBuild[b.BuildID], b)
+		}
+		for id, runs := range byBuild {
+			s.rememberRuns(locateKey{scope, project, id}, runs)
+		}
+		missing = slices.DeleteFunc(missing, func(id uint32) bool { return len(byBuild[id]) > 0 })
+	}
+	slices.SortStableFunc(out, func(a, b locatedBuild) int {
+		return cmp.Or(strings.Compare(a.Time, b.Time), cmp.Compare(a.BuildID, b.BuildID))
+	})
+	return out, nil
+}
+
+// queryBuildRuns reads the runs of a project in the given builds, oldest first: those of the last
+// `days` days, or of the whole history when days is 0.
+func (s *service) queryBuildRuns(ctx context.Context, tables []tableRef, project string, buildIDs []uint32, days int) ([]locatedBuild, error) {
+	perTable := func(r tableRef) (string, []any) {
+		sql := fmt.Sprintf("select ? as db_name, ? as table_name, tc_build_id as build_id, toString(branch) as branch_name, "+
+			"toString(machine) as machine_name, %s as mode_name, %s as build_type, generated_time as gen_time, %s as inst_id "+
+			"from %s.%s where project = ? and tc_build_id in ?",
+			modeColumnSQL(r), buildTypeColumnSQL(r), installerIDColumnSQL(r), r.Database, r.Table)
+		args := []any{r.Database, r.Table, project, buildIDs}
+		if days > 0 {
+			sql += " and generated_time > subtractDays(now(), ?)"
+			args = append(args, days)
+		}
+		return sql, args
 	}
 	innerSQL, args := buildUnion(tables, perTable)
 	rows, err := s.db.Query(ctx, "select distinct db_name, table_name, build_id, branch_name, machine_name, mode_name, build_type, "+
@@ -352,19 +450,42 @@ func (s *service) locateBuilds(ctx context.Context, tables []tableRef, project s
 	return out, rows.Err()
 }
 
-// locateBuild is locateBuilds for one build that must exist: the first run of the project in it.
-func (s *service) locateBuild(ctx context.Context, tables []tableRef, project string, buildID int64) (locatedBuild, error) {
-	if buildID <= 0 || buildID > int64(^uint32(0)) {
-		return locatedBuild{}, errors.New("tc_build_id must be a positive TeamCity build id")
+// locatePair is locateBuilds for a build that must exist and, when prevID names one, the build it is
+// compared with, in one lookup: the first run of the project in each. previous is nil when prevID
+// names no other build or that build holds no run of the project.
+func (s *service) locatePair(ctx context.Context, tables []tableRef, project string, buildID, prevID int64) (locatedBuild, *locatedBuild, error) {
+	const maxBuildID = int64(^uint32(0))
+	if buildID <= 0 || buildID > maxBuildID {
+		return locatedBuild{}, nil, errors.New("tc_build_id must be a positive TeamCity build id")
 	}
-	found, err := s.locateBuilds(ctx, tables, project, []uint32{uint32(buildID)})
+	ids := []uint32{uint32(buildID)}
+	if prevID > 0 && prevID != buildID && prevID <= maxBuildID {
+		ids = append(ids, uint32(prevID))
+	}
+	found, err := s.locateBuilds(ctx, tables, project, ids)
 	if err != nil {
-		return locatedBuild{}, fmt.Errorf("locate build: %w", err)
+		return locatedBuild{}, nil, fmt.Errorf("locate build: %w", err)
 	}
-	if len(found) == 0 {
-		return locatedBuild{}, s.buildNotFoundError(ctx, tables, project, buildID)
+	run := func(id uint32) *locatedBuild {
+		if i := slices.IndexFunc(found, func(b locatedBuild) bool { return b.BuildID == id }); i >= 0 {
+			return &found[i]
+		}
+		return nil
 	}
-	return found[0], nil
+	current := run(ids[0])
+	if current == nil {
+		return locatedBuild{}, nil, s.buildNotFoundError(ctx, tables, project, buildID)
+	}
+	if len(ids) == 1 {
+		return *current, nil, nil
+	}
+	return *current, run(ids[1]), nil
+}
+
+// locateBuild is locatePair for one build.
+func (s *service) locateBuild(ctx context.Context, tables []tableRef, project string, buildID int64) (locatedBuild, error) {
+	current, _, err := s.locatePair(ctx, tables, project, buildID, 0)
+	return current, err
 }
 
 // buildNotFoundError says that a build holds no run of the project, and which projects have a similar
@@ -440,10 +561,10 @@ func commitKeys(points []buildPoint) []uint32 {
 	return slices.Compact(ids)
 }
 
-// fetchCommits reads the change lists of the given installer rows of one database. With full=false
-// only their length and both ends are read, which is all a table of builds needs and stays small for
-// builds with thousands of commits.
-func (s *service) fetchCommits(ctx context.Context, db string, ids []uint32, full bool) (commitIndex, error) {
+// fetchCommits reads the change lists of the given installer rows of one database: their length and
+// both ends, which is all a table of builds needs and stays small for builds with thousands of
+// commits, and the whole list for the rows of fullIDs.
+func (s *service) fetchCommits(ctx context.Context, db string, ids, fullIDs []uint32) (commitIndex, error) {
 	out := make(commitIndex, len(ids))
 	if len(ids) == 0 {
 		return out, nil
@@ -452,12 +573,14 @@ func (s *service) fetchCommits(ctx context.Context, db string, ids []uint32, ful
 		return nil, err
 	}
 	// arraySlice instead of changes[1]: the element of an empty FixedString array is 27 zero bytes.
-	list := "arrayMap(c -> toString(c), arrayConcat(arraySlice(changes, 1, 1), arraySlice(changes, -1, 1)))"
-	if full {
-		list = "arrayMap(c -> toString(c), changes)"
+	list := "arrayConcat(arraySlice(changes, 1, 1), arraySlice(changes, -1, 1))"
+	var args []any
+	if len(fullIDs) > 0 {
+		list = "if(id in ?, changes, " + list + ")"
+		args = append(args, fullIDs)
 	}
-	rows, err := s.db.Query(ctx, fmt.Sprintf("select id, toUInt32(length(changes)) as commit_count, %s as commit_list "+
-		"from %s.installer where id in ?", list, db), ids)
+	rows, err := s.db.Query(ctx, fmt.Sprintf("select id, toUInt32(length(changes)) as commit_count, arrayMap(c -> toString(c), %s) as commit_list "+
+		"from %s.installer where id in ?", list, db), append(args, ids)...)
 	if err != nil {
 		return nil, fmt.Errorf("query %s.installer: %w", db, err)
 	}
@@ -473,7 +596,7 @@ func (s *service) fetchCommits(ctx context.Context, db string, ids []uint32, ful
 		}
 		c := buildCommits{Count: int(count)}
 		c.First, c.Last = commitRange(changes)
-		if full {
+		if slices.Contains(fullIDs, id) {
 			c.changes = changes
 		}
 		out[id] = c
@@ -482,19 +605,34 @@ func (s *service) fetchCommits(ctx context.Context, db string, ids []uint32, ful
 }
 
 // fetchCommitsOf reads the commits of the given builds, each from the installer table of its own
-// database. TeamCity build ids are unique over all databases, so one index holds them all.
-func (s *service) fetchCommitsOf(ctx context.Context, points []buildPoint, full bool) (commitIndex, error) {
-	byDatabase := make(map[string][]buildPoint)
+// database: both ends of the change list for every build, the whole list for the builds of `full`,
+// which are the ones compared commit by commit. TeamCity build ids are unique over all databases, so
+// one index holds them all.
+func (s *service) fetchCommitsOf(ctx context.Context, points, full []buildPoint) (commitIndex, error) {
+	type request struct{ all, full []buildPoint }
+	byDatabase := make(map[string]*request)
 	var databases []string
-	for _, p := range points {
-		if _, ok := byDatabase[p.Database]; !ok {
-			databases = append(databases, p.Database)
+	of := func(db string) *request {
+		r, ok := byDatabase[db]
+		if !ok {
+			r = &request{}
+			byDatabase[db] = r
+			databases = append(databases, db)
 		}
-		byDatabase[p.Database] = append(byDatabase[p.Database], p)
+		return r
 	}
-	out := make(commitIndex, len(points))
+	for _, p := range points {
+		r := of(p.Database)
+		r.all = append(r.all, p)
+	}
+	for _, p := range full {
+		r := of(p.Database)
+		r.all, r.full = append(r.all, p), append(r.full, p)
+	}
+	out := make(commitIndex, len(points)+len(full))
 	for _, db := range databases {
-		commits, err := s.fetchCommits(ctx, db, commitKeys(byDatabase[db]), full)
+		r := byDatabase[db]
+		commits, err := s.fetchCommits(ctx, db, commitKeys(r.all), commitKeys(r.full))
 		if err != nil {
 			return nil, err
 		}

@@ -89,7 +89,7 @@ func (s *service) searchMetricNames(ctx context.Context, _ *sdk.CallToolRequest,
 		if err := rows.Scan(&r.Database, &r.Table, &r.Name); err != nil {
 			return nil, searchMetricNamesOutput{}, fmt.Errorf("scan: %w", err)
 		}
-		if bytes += 40 + len(r.Database) + len(r.Table) + len(r.Name); bytes > rowsByteBudget {
+		if bytes += jsonRowSize(r); bytes > rowsByteBudget {
 			sizeCut = true
 			break
 		}

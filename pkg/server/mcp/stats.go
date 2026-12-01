@@ -3,15 +3,18 @@ package mcp
 import (
 	"math"
 	"slices"
+
+	"github.com/AndreyAkinshin/pragmastat/go/v4"
 )
 
 // The statistics of the step check. They are chosen to be explainable in one sentence each and to
-// survive what perf series are made of: outliers, skew, and few builds. Hence medians and ranks, no
-// means and no normality.
+// survive what perf series are made of: outliers, skew, ties, and few builds. Hence medians, ranks and
+// pairwise differences, no means and no normality.
 
-// madScale turns a median absolute deviation into the standard deviation of a normal distribution
-// with the same spread, which makes a robust z-score read like an ordinary one.
-const madScale = 1.4826
+// shamosScale turns the median absolute difference between two builds (the Shamos estimator,
+// Pragmastat's Spread) into the standard deviation of a normal distribution with the same spread,
+// which makes a robust z-score read like an ordinary one.
+const shamosScale = 1.048
 
 func sortedCopy(values []float64) []float64 {
 	out := slices.Clone(values)
@@ -41,6 +44,7 @@ type distribution struct {
 	mad        float64 // median absolute deviation from the median
 	min, max   float64
 	q1, q3     float64
+	noise      float64 // see sigma; 0 when the values are all equal
 	sortedVals []float64
 }
 
@@ -58,18 +62,33 @@ func describe(values []float64) distribution {
 		deviations[i] = math.Abs(v - d.median)
 	}
 	d.mad = medianOf(deviations)
+	// Spread fails on an empty sample only.
+	spread, _ := pragmastat.Spread(d.sortedVals)
+	d.noise = math.Max(shamosScale*spread, valueStep(d.sortedVals))
 	return d
 }
 
-// sigma is the robust estimate of the typical deviation of one build from the median: the scaled
-// MAD, the scaled interquartile range when more than half of the builds are identical, and a
-// thousandth of the level when the series is constant, so that a division by it stays meaningful.
-func (d distribution) sigma() float64 {
-	if s := madScale * d.mad; s > 0 {
-		return s
+// valueStep is the resolution the values were measured with, as far as they show it: the smallest
+// gap between two distinct values. 0 when all values are equal.
+func valueStep(sorted []float64) float64 {
+	step := 0.0
+	for i := 1; i < len(sorted); i++ {
+		if gap := sorted[i] - sorted[i-1]; gap > 0 && (step == 0 || gap < step) {
+			step = gap
+		}
 	}
-	if s := (d.q3 - d.q1) / 1.349; s > 0 {
-		return s
+	return step
+}
+
+// sigma is the noise unit: the robust estimate of the typical deviation of one build from the
+// median. It is the scaled Shamos spread and not the scaled MAD, because perf values are often whole
+// milliseconds or counts: when most builds tie, MAD is 0 while the builds still differ. For the same
+// reason it is never below the measurement step, so a build one step from the median is about one
+// unit away from it, not forty. A constant series shows no step; a thousandth of the level then
+// keeps a division by the unit meaningful.
+func (d distribution) sigma() float64 {
+	if d.noise > 0 {
+		return d.noise
 	}
 	return math.Max(math.Abs(d.median)/1000, 1e-9)
 }
@@ -159,18 +178,35 @@ const (
 	shiftClear
 )
 
+// smallShiftPct is the size under which a shift is flagged as small. Ranks see a shift of any size
+// once the noise is low enough, and whether half a percent matters depends on the metric: the flag
+// keeps a statistically clear step from reading as a regression by itself.
+const smallShiftPct = 1.0
+
 // sideComparison is the two sides of a split and how far apart they are.
 type sideComparison struct {
 	before, after distribution
-	shift         float64 // after median - before median
+	shift         float64 // see shiftBetween
 	sep           float64
 	z             float64 // rankZ of sep
 	strength      shiftStrength
 }
 
+// shiftBetween is the Hodges-Lehmann estimate of the shift from before to after: the median of the
+// differences (after build − before build) over all pairs. Unlike the difference of the two medians
+// it agrees with the rank statistics by construction, and it does not jump when a discrete or bimodal
+// series moves a few builds from one of its values to another. 0 when a side is empty.
+func shiftBetween(before, after []float64) float64 {
+	shift, err := pragmastat.Shift(after, before)
+	if err != nil {
+		return 0
+	}
+	return shift
+}
+
 func compareSides(before, after []float64) sideComparison {
 	c := sideComparison{before: describe(before), after: describe(after)}
-	c.shift = c.after.median - c.before.median
+	c.shift = shiftBetween(before, after)
 	c.sep = separation(before, after)
 	c.z = rankZ(c.sep, len(before), len(after))
 	distance, z := math.Abs(c.sep-0.5)+0.5, math.Abs(c.z)
@@ -196,6 +232,12 @@ func (c sideComparison) shiftPct() float64 {
 // shiftZ is the shift in units of the typical deviation of one before build.
 func (c sideComparison) shiftZ() float64 {
 	return math.Max(-maxZ, math.Min(maxZ, c.shift/c.before.sigma()))
+}
+
+// small is true for a shift that the ranks see and that is under smallShiftPct of the level. A level
+// of 0 has no percentage, so nothing is small there.
+func (c sideComparison) small() bool {
+	return c.strength != shiftNone && c.before.median != 0 && math.Abs(c.shiftPct()) < smallShiftPct
 }
 
 // minSegment is the fewest builds a side of a change point may hold.
@@ -243,14 +285,28 @@ func nearerShare(values []float64, level, other float64) float64 {
 	return float64(nearer) / float64(len(values))
 }
 
-// spikeThreshold is how many typical deviations above (or below) the before median a build must be
-// to count as a spike: far enough that ordinary noise produces one in a few hundred builds.
-const spikeThreshold = 3.0
+// A spike is a build outside the usual range of the baseline on one side: more than spikeThreshold
+// noise units from its median, and beyond the spikeTail quantile of its own builds. The first rule
+// alone would hold for one build in a few hundred if the noise were normal; perf timings have heavy
+// tails, and 3 to 8% of ordinary builds lie that far out. The second rule bounds the rate by the
+// baseline itself: about one ordinary build in forty, whatever the shape of the noise.
+const (
+	spikeThreshold = 3.0
+	spikeTail      = 0.025
+)
 
-// countBeyond counts the values further than `threshold` typical deviations from the median of the
-// baseline, on the side given by direction (+1 above, -1 below).
+// spikeLimit is the value beyond which a build is a spike on the side given by direction (+1 above,
+// -1 below).
+func (d distribution) spikeLimit(direction float64) float64 {
+	if direction > 0 {
+		return math.Max(d.median+spikeThreshold*d.sigma(), quantileOf(d.sortedVals, 1-spikeTail))
+	}
+	return math.Min(d.median-spikeThreshold*d.sigma(), quantileOf(d.sortedVals, spikeTail))
+}
+
+// countBeyond counts the spikes among the values, on the side given by direction.
 func countBeyond(values []float64, baseline distribution, direction float64) int {
-	limit := baseline.median + direction*spikeThreshold*baseline.sigma()
+	limit := baseline.spikeLimit(direction)
 	n := 0
 	for _, v := range values {
 		if (direction > 0 && v > limit) || (direction < 0 && v < limit) {

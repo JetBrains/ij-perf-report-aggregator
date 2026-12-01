@@ -86,7 +86,7 @@ type buildRecord struct {
 }
 
 func (s *service) getBuild(ctx context.Context, _ *sdk.CallToolRequest, in getBuildInput) (*sdk.CallToolResult, getBuildOutput, error) {
-	fail := func(err error) (*sdk.CallToolResult, getBuildOutput, error) { return nil, getBuildOutput{}, err }
+	fail := failWith[getBuildOutput]
 	requested := in.BuildIDs
 	if in.BuildID != 0 || len(requested) == 0 {
 		requested = append([]int64{in.BuildID}, requested...)
@@ -291,7 +291,7 @@ func (s *service) attachCommits(ctx context.Context, records map[uint32]*buildRe
 		}
 		keys := byDatabase[db]
 		slices.Sort(keys)
-		commits, err := s.fetchCommits(ctx, db, slices.Compact(keys), false)
+		commits, err := s.fetchCommits(ctx, db, slices.Compact(keys), nil)
 		for _, record := range records {
 			if record.Commits > 0 || !slices.Contains(record.databases, db) {
 				continue

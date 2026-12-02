@@ -26,6 +26,8 @@ useScrollListeners()
 .stickyToolbar {
   top: 0rem;
   padding: 0.7rem 0.7rem 0.7rem 0.7rem;
+  /* cancels the padding and border added on scroll, so content below the toolbar doesn't shift */
+  margin-block: calc(-0.7rem - 1px);
   border-radius: 0;
   position: sticky;
   z-index: 100;

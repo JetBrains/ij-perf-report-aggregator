@@ -39,16 +39,11 @@ export function createAndConfigureRouter(): Router {
 
 export function restoreScroll(entry: ScrollRestorationSessionEntry | null | undefined, to: RouteLocationNormalized) {
   if (to.hash) {
-    setTimeout(() => {
-      const element = document.querySelector(to.hash)
-      const yOffset = -60 // Adjust this value as needed for your fixed header or other elements
-      const y = (element?.getBoundingClientRect().top ?? 0) + window.scrollY + yOffset
-      window.scrollTo({ top: y, behavior: "smooth" })
-    }, 600)
+    const element = document.querySelector(to.hash)
+    const yOffset = -60 // Adjust this value as needed for your fixed header or other elements
+    const y = (element?.getBoundingClientRect().top ?? 0) + window.scrollY + yOffset
+    window.scrollTo({ top: y, behavior: "smooth" })
     return
   }
-  // restore runs from App.vue (outside RouterView) before the new route renders, so wait for it
-  void nextTick(() => {
-    SCROLL_RESTORATION_RESTORE_DEFAULT(entry, to)
-  })
+  SCROLL_RESTORATION_RESTORE_DEFAULT(entry, to)
 }

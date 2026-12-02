@@ -92,7 +92,7 @@ export class PersistentStateManager {
 
     if (isChanged) {
       // noinspection JSIgnoredPromiseFromCall
-      void this.router.push({ query: filteredQuery })
+      void this.router.push({ query: filteredQuery, hash: currentRoute.hash })
     }
   }
 

@@ -105,7 +105,11 @@
     "vitest/require-hook": "off",
     "vitest/prefer-called-once": "off",
     "vitest/prefer-expect-assertions": "off",
-    "vitest/prefer-lowercase-title": "off"
+    "vitest/prefer-lowercase-title": "off",
+    "vitest/padding-around-all": "off",
+    "vitest/padding-around-expect-groups": "off",
+    "vitest/padding-around-before-each-blocks": "off",
+    "vitest/padding-around-after-each-blocks": "off"
   },
   "ignorePatterns": [
     "**/zstd-module.ts",

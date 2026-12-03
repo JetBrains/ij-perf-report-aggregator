@@ -1,10 +1,15 @@
 package main
 
 import (
+	"cmp"
 	"context"
+	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -112,7 +117,99 @@ func collectSettings(config *alerts.Config, backendUrl string, client *http.Clie
 	if len(empty) > 0 {
 		reportEmptyGenerators(client, empty)
 	}
+	reportUnitTestsWithoutSubscriber(client, config, backend)
 	return analysisSettings
+}
+
+// maxReportedOwners keeps the health message short when many owners have no subscriber.
+const maxReportedOwners = 30
+
+// reportUnitTestsWithoutSubscriber tells which owners have performance unit tests that nobody subscribed to: the
+// messages about those tests go to the fallback channel, where the owner does not see them.
+func reportUnitTestsWithoutSubscriber(client *http.Client, config *alerts.Config, backend setting.Backend) {
+	groups, fallback, err := setting.FindUnitTestsWithoutSubscriber(config, backend)
+	if err != nil {
+		// The failed request is already reported: by the check of the owners or as a generator without settings.
+		slog.Error("failed to find the unit tests without a subscriber", "error", err)
+		return
+	}
+	if len(groups) == 0 {
+		return
+	}
+	slog.Warn("unit tests without a subscriber", "owners", len(groups), "fallback", fallback)
+	reportHealthThread(client, unitTestsWithoutSubscriberMessage(groups, fallback), unitTestsWithoutSubscriberReplies(groups))
+}
+
+func ownerLabel(owner string) string {
+	if owner == "" {
+		return "no owner"
+	}
+	return "`" + owner + "`"
+}
+
+func unitTestsWithoutSubscriberMessage(groups []setting.UnitTestsWithoutSubscriber, fallback string) string {
+	total := 0
+	for _, group := range groups {
+		total += len(group.Tests)
+	}
+	var text strings.Builder
+	fmt.Fprintf(&text, ":warning: %d performance unit tests have no subscriber in ide-infrastructure-alerts, so their alerts go to the fallback channel %s instead of the owner:", total, fallback)
+	for i, group := range groups {
+		if i == maxReportedOwners {
+			fmt.Fprintf(&text, "\n• and %d more owners", len(groups)-maxReportedOwners)
+			break
+		}
+		fmt.Fprintf(&text, "\n• %s: %d", ownerLabel(group.Owner), len(group.Tests))
+	}
+	text.WriteString("\nThe packages of the tests are in the thread. " +
+		"To route them, add an owner claim or a test name pattern to `subscribers/<team>/ij-perf.yaml`, or fix the owner of the tests.")
+	return text.String()
+}
+
+// maxReportedPackages keeps a reply of the thread short when an owner has tests in many packages.
+const maxReportedPackages = 100
+
+// unitTestsWithoutSubscriberReplies returns one reply for each reported owner: the packages of its tests with the
+// number of the tests, the largest first. A package is what a name pattern or an OWNERSHIP file has to cover.
+func unitTestsWithoutSubscriberReplies(groups []setting.UnitTestsWithoutSubscriber) []string {
+	replies := make([]string, 0, min(len(groups), maxReportedOwners))
+	for _, group := range groups[:min(len(groups), maxReportedOwners)] {
+		counts := map[string]int{}
+		for _, test := range group.Tests {
+			counts[testPackage(test)]++
+		}
+		packages := slices.SortedFunc(maps.Keys(counts), func(a, b string) int {
+			return cmp.Or(cmp.Compare(counts[b], counts[a]), cmp.Compare(a, b))
+		})
+		var text strings.Builder
+		fmt.Fprintf(&text, "%s: %d", ownerLabel(group.Owner), len(group.Tests))
+		for i, name := range packages {
+			if i == maxReportedPackages {
+				fmt.Fprintf(&text, "\n• and %d more packages", len(packages)-maxReportedPackages)
+				break
+			}
+			fmt.Fprintf(&text, "\n• `%s`: %d", name, counts[name])
+		}
+		replies = append(replies, text.String())
+	}
+	return replies
+}
+
+// packageSegment starts with a lowercase letter, as in `codeInsight`: the class after the package starts with a capital.
+var packageSegment = regexp.MustCompile(`^[a-z_][A-Za-z0-9_]*$`)
+
+// testPackage returns the Java package of the test: the segments before the class. A name of another
+// form, such as `kubernetes-goland-server/codeSearch`, is returned as is.
+func testPackage(test string) string {
+	segments := strings.Split(test, ".")
+	end := 0
+	for end < len(segments) && packageSegment.MatchString(segments[end]) {
+		end++
+	}
+	if end == 0 || end == len(segments) {
+		return test
+	}
+	return strings.Join(segments[:end], ".")
 }
 
 func reportEmptyGenerators(client *http.Client, names []string) {
@@ -123,13 +220,18 @@ func reportEmptyGenerators(client *http.Client, names []string) {
 }
 
 func reportHealth(client *http.Client, text string) {
+	reportHealthThread(client, text, nil)
+}
+
+// reportHealthThread sends the details as replies to the health message.
+func reportHealthThread(client *http.Client, text string, details []string) {
 	channel := os.Getenv("HEALTH_SLACK_CHANNEL")
 	if channel == "" {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	err := detector.SendSlackMessage(ctx, client, detector.SlackMessage{Channel: channel, Text: text})
+	err := detector.SendSlackThread(ctx, client, detector.SlackMessage{Channel: channel, Text: text}, details)
 	if err != nil {
 		slog.Error("failed to send health message to slack", "error", err, "channel", channel)
 	}

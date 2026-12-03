@@ -1,6 +1,7 @@
 package setting
 
 import (
+	"cmp"
 	"errors"
 	"log/slog"
 	"reflect"
@@ -115,6 +116,59 @@ func CheckUnitTestOwners(backend Backend) error {
 	return errors.Join(ownersErr, groupsErr)
 }
 
+// UnitTestsWithoutSubscriber is the unit tests of one owner whose messages go to the fallback channel.
+type UnitTestsWithoutSubscriber struct {
+	// Owner is empty for the tests without an owner.
+	Owner string
+	Tests []string
+}
+
+// FindUnitTestsWithoutSubscriber returns the analyzed unit tests that no subscriber of unit-test-degradation selects
+// by name or by owner, and the fallback channel that gets their messages. The owners with the most tests are first.
+func FindUnitTestsWithoutSubscriber(config *alerts.Config, backend Backend) ([]UnitTestsWithoutSubscriber, string, error) {
+	notification := config.Notifications[unitTestDegradation]
+	bladeTests, err := backend.Tests(unitTestsDb, unitTestsTable, "master", bladeUnitTestsMachine)
+	if err != nil {
+		return nil, "", err
+	}
+	hetznerTests, err := backend.Tests(unitTestsDb, unitTestsTable, "master", hetznerUnitTestsMachine)
+	if err != nil {
+		return nil, "", err
+	}
+	// Without the owners or the groups a claim misses its tests, so the result would name tests that have a subscriber.
+	owners, err := backend.ProjectOwners(unitTestsDb, unitTestsTable)
+	if err != nil {
+		return nil, "", err
+	}
+	groups, err := backend.OwnerGroups()
+	if err != nil {
+		return nil, "", err
+	}
+	router, err := newUnitTestRouter(notification, groups)
+	if err != nil {
+		return nil, "", err
+	}
+
+	byOwner := map[string][]string{}
+	for _, series := range splitUnitTestsByMachine(bladeTests, hetznerTests) {
+		for _, test := range series.tests {
+			if len(router.subscriberRoutes(test, owners[test])) == 0 {
+				owner := router.currentName(owners[test])
+				byOwner[owner] = append(byOwner[owner], test)
+			}
+		}
+	}
+	result := make([]UnitTestsWithoutSubscriber, 0, len(byOwner))
+	for owner, tests := range byOwner {
+		slices.Sort(tests)
+		result = append(result, UnitTestsWithoutSubscriber{Owner: owner, Tests: tests})
+	}
+	slices.SortFunc(result, func(a, b UnitTestsWithoutSubscriber) int {
+		return cmp.Or(cmp.Compare(len(b.Tests), len(a.Tests)), cmp.Compare(a.Owner, b.Owner))
+	})
+	return result, notification.Fallback, nil
+}
+
 // additionalMetrics returns the metrics that the spec adds for the test of the settings.
 func additionalMetrics(byTestPrefix map[string][]string, test detector.PerformanceSettings, backend Backend) []string {
 	var result []string
@@ -199,6 +253,19 @@ func newUnitTestRouter(notification alerts.Notification, groups []detector.CodeO
 //
 // Subscribers with the same channel and the same spec give one route: the channel gets one message.
 func (r *unitTestRouter) resolve(test string, owner string) []unitTestRoute {
+	routes := r.subscriberRoutes(test, owner)
+	if len(routes) == 0 {
+		return []unitTestRoute{r.fallback}
+	}
+	// One analysis is enough for the dashboards, so a route without a channel is needed only when it is alone.
+	if withChannel := slices.DeleteFunc(slices.Clone(routes), func(route unitTestRoute) bool { return route.slack.Channel == "" }); len(withChannel) > 0 {
+		return withChannel
+	}
+	return routes[:1]
+}
+
+// subscriberRoutes returns the routes of the subscribers of the test, empty when the test goes to the fallback.
+func (r *unitTestRouter) subscriberRoutes(test string, owner string) []unitTestRoute {
 	var routes []unitTestRoute
 	add := func(route unitTestRoute) {
 		for _, existing := range routes {
@@ -217,14 +284,7 @@ func (r *unitTestRouter) resolve(test string, owner string) []unitTestRoute {
 			add(subscriber.route)
 		}
 	}
-	if len(routes) == 0 {
-		return []unitTestRoute{r.fallback}
-	}
-	// One analysis is enough for the dashboards, so a route without a channel is needed only when it is alone.
-	if withChannel := slices.DeleteFunc(slices.Clone(routes), func(route unitTestRoute) bool { return route.slack.Channel == "" }); len(withChannel) > 0 {
-		return withChannel
-	}
-	return routes[:1]
+	return routes
 }
 
 // claims reports whether one of the claims covers the owner: it names the owner, or with `subgroups` a group above it.

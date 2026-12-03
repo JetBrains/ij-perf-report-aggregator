@@ -152,32 +152,56 @@ func SendDegradationsToSlack(insertionResults <-chan DegradationWithSettings, cl
 }
 
 func SendSlackMessage(ctx context.Context, client *http.Client, slackMessage SlackMessage) error {
+	return SendSlackThread(ctx, client, slackMessage, nil)
+}
+
+// SendSlackThread sends the message and then the replies in its thread, so that the channel shows only the message.
+func SendSlackThread(ctx context.Context, client *http.Client, slackMessage SlackMessage, replies []string) error {
 	slackToken := os.Getenv("SLACK_TOKEN")
 	if slackToken == "" {
 		return errors.New("SLACK_TOKEN is not set")
 	}
-	return sendSlackMessage(ctx, slack.New(slackToken, slack.OptionHTTPClient(client)), slackMessage)
+	return sendSlackThread(ctx, slack.New(slackToken, slack.OptionHTTPClient(client)), slackMessage, replies)
+}
+
+func sendSlackThread(ctx context.Context, api *slack.Client, slackMessage SlackMessage, replies []string) error {
+	channelId, timestamp, err := postSlackMessage(ctx, api, slackMessage.Channel, slack.MsgOptionText(slackMessage.Text, false))
+	if err != nil {
+		return err
+	}
+	for _, reply := range replies {
+		// Slack takes the name of a channel for a new message, and answers with the ID that a reply needs.
+		if _, _, err := postSlackMessage(ctx, api, channelId, slack.MsgOptionText(reply, false), slack.MsgOptionTS(timestamp)); err != nil {
+			return fmt.Errorf("reply in the thread: %w", err)
+		}
+	}
+	return nil
+}
+
+func sendSlackMessage(ctx context.Context, api *slack.Client, slackMessage SlackMessage) error {
+	return sendSlackThread(ctx, api, slackMessage, nil)
 }
 
 const maxSlackAttempts = 5
 
-// sendSlackMessage retries when Slack rate-limits the request, waiting as long as Slack asks.
+// postSlackMessage retries when Slack rate-limits the request, waiting as long as Slack asks.
 // A run sends all its messages at once, so bursts to one channel exceed Slack's per-channel limit.
-func sendSlackMessage(ctx context.Context, api *slack.Client, slackMessage SlackMessage) error {
+// It returns the ID of the channel and the timestamp of the message, which identify the message for a reply.
+func postSlackMessage(ctx context.Context, api *slack.Client, channel string, options ...slack.MsgOption) (string, string, error) {
 	for attempt := 1; ; attempt++ {
-		_, _, _, err := api.SendMessageContext(ctx, slackMessage.Channel, slack.MsgOptionText(slackMessage.Text, false))
+		channelId, timestamp, _, err := api.SendMessageContext(ctx, channel, options...)
 		var rateLimited *slack.RateLimitedError
 		if !errors.As(err, &rateLimited) || attempt == maxSlackAttempts {
-			return err
+			return channelId, timestamp, err
 		}
 		// waiting past the deadline would only turn rate_limited into a less telling context error
 		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < rateLimited.RetryAfter {
-			return err
+			return "", "", err
 		}
-		slog.Info("slack rate limited, retrying", "channel", slackMessage.Channel, "retryAfter", rateLimited.RetryAfter, "attempt", attempt)
+		slog.Info("slack rate limited, retrying", "channel", channel, "retryAfter", rateLimited.RetryAfter, "attempt", attempt)
 		select {
 		case <-ctx.Done():
-			return err
+			return "", "", err
 		case <-time.After(rateLimited.RetryAfter):
 		}
 	}

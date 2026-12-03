@@ -144,6 +144,48 @@ func TestUnitTestsAreRoutedByNameWithoutOwners(t *testing.T) {
 	assert.Equal(t, map[string]string{"com.intellij.java.Test": "java-tests", "org.other.Test": "fallback"}, channels)
 }
 
+func TestFindUnitTestsWithoutSubscriber(t *testing.T) {
+	t.Parallel()
+	config := parseConfig(t, unitTestNotification)
+	backend := fakeBackend{
+		tests: map[string][]string{
+			"report/master/" + bladeUnitTestsMachine: {
+				"org.other.B", "org.other.A", "org.other.NoOwner", "org.other.OldName", "org.other.Subscribed", "org.other.Muted", "com.intellij.java.Test",
+			},
+			"report/master/" + hetznerUnitTestsMachine: {"org.other.A", "org.other.Hetzner"},
+		},
+		owners: map[string]string{
+			"org.other.A": "Unknown", "org.other.B": "Unknown", "org.other.Hetzner": "Unknown",
+			"org.other.OldName": "Toml", "org.other.Subscribed": "Java Debugger", "org.other.Muted": "Muted",
+			"com.intellij.java.Test": "Unknown",
+		},
+		groups: append([]detector.CodeOwnerGroup{{Name: "Rust Toml", Parent: "Rust", Aliases: []string{"Toml"}}}, unitTestGroups...),
+	}
+
+	groups, fallback, err := FindUnitTestsWithoutSubscriber(config, backend)
+
+	require.NoError(t, err)
+	assert.Equal(t, "#fallback", fallback)
+	// A test of a disabled subscriber and a test that a subscriber selects by name do not go to the fallback.
+	assert.Equal(t, []UnitTestsWithoutSubscriber{
+		{Owner: "Unknown", Tests: []string{"org.other.A", "org.other.B", "org.other.Hetzner"}},
+		{Owner: "", Tests: []string{"org.other.NoOwner"}},
+		{Owner: "Rust Toml", Tests: []string{"org.other.OldName"}},
+	}, groups)
+}
+
+func TestFindUnitTestsWithoutSubscriberNeedsOwners(t *testing.T) {
+	t.Parallel()
+	backend := fakeBackend{tests: map[string][]string{
+		"report/master/" + bladeUnitTestsMachine:   {"org.other.Test"},
+		"report/master/" + hetznerUnitTestsMachine: {},
+	}}
+
+	_, _, err := FindUnitTestsWithoutSubscriber(parseConfig(t, unitTestNotification), backend)
+
+	require.Error(t, err, "without the owners every test claimed by owner would be reported")
+}
+
 func TestSplitUnitTestsByMachine(t *testing.T) {
 	t.Parallel()
 	series := splitUnitTestsByMachine(

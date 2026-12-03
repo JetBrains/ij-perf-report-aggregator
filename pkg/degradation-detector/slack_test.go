@@ -127,3 +127,21 @@ func TestSendSlackMessageDoesNotWaitPastDeadline(t *testing.T) {
 	assert.Equal(t, int32(1), calls.Load())
 	assert.Less(t, time.Since(start), time.Second)
 }
+
+func TestSendSlackThreadRepliesToTheMessage(t *testing.T) {
+	t.Parallel()
+	type post struct{ channel, text, thread string }
+	var posts []post
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.NoError(t, r.ParseForm())
+		posts = append(posts, post{r.Form.Get("channel"), r.Form.Get("text"), r.Form.Get("thread_ts")})
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(slackOk))
+	}))
+	t.Cleanup(server.Close)
+
+	err := sendSlackThread(t.Context(), slack.New("token", slack.OptionAPIURL(server.URL+"/")), SlackMessage{Channel: "health", Text: "summary"}, []string{"first", "second"})
+
+	require.NoError(t, err)
+	assert.Equal(t, []post{{"health", "summary", ""}, {"C1", "first", "1.0"}, {"C1", "second", "1.0"}}, posts)
+}

@@ -24,6 +24,12 @@ func TestUnitTestsWithoutSubscriberMessage(t *testing.T) {
 		"The packages of the tests are in the thread. To route them, add an owner claim or a test name pattern to `subscribers/<team>/ij-perf.yaml`, or fix the owner of the tests.", text)
 }
 
+func TestUnitTestsWithoutSubscriberMessageIsEmptyWithoutTests(t *testing.T) {
+	t.Parallel()
+	assert.Empty(t, unitTestsWithoutSubscriberMessage(nil, "#fallback"))
+	assert.Empty(t, unitTestsWithoutSubscriberReplies(nil))
+}
+
 func TestUnitTestsWithoutSubscriberMessageLimitsOwners(t *testing.T) {
 	t.Parallel()
 	groups := make([]setting.UnitTestsWithoutSubscriber, 0, maxReportedOwners+2)

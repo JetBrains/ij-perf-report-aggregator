@@ -1,15 +1,12 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
-	"maps"
 	"net/http"
 	"os"
 	"regexp"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -118,13 +115,13 @@ func collectSettings(config *alerts.Config, backendUrl string, client *http.Clie
 	if len(empty) > 0 {
 		reportEmptyGenerators(client, empty)
 	}
-	reportUnitTestsWithoutSubscriber(client, config, backend)
-	reportNonPublicSlackChannels(client, analysisSettings)
+	reportUnitTestsWithoutSubscriber(client, backendUrl, config, backend)
+	reportNonPublicSlackChannels(client, backendUrl, analysisSettings)
 	return analysisSettings
 }
 
 // reportNonPublicSlackChannels tells which channels of the settings the bot may fail to post to.
-func reportNonPublicSlackChannels(client *http.Client, settings []detector.Settings) {
+func reportNonPublicSlackChannels(client *http.Client, backendUrl string, settings []detector.Settings) {
 	seen := map[string]bool{}
 	var channels []string
 	for _, s := range settings {
@@ -141,12 +138,16 @@ func reportNonPublicSlackChannels(client *http.Client, settings []detector.Setti
 		return
 	}
 	slog.Info("slack channels checked", "channels", len(channels), "notPublic", missing)
-	if len(missing) > 0 {
-		reportHealth(client, nonPublicSlackChannelsMessage(missing))
-	}
+	sendStandingReport(client, backendUrl, nonPublicSlackChannelsReport, missing, func(previous []string) standingReport {
+		return standingReport{full: nonPublicSlackChannelsMessage(missing), changes: nonPublicSlackChannelsChanges(previous, missing)}
+	})
 }
 
+// nonPublicSlackChannelsMessage is empty when every channel is public.
 func nonPublicSlackChannelsMessage(channels []string) string {
+	if len(channels) == 0 {
+		return ""
+	}
 	return fmt.Sprintf(":warning: %d Slack channels of the alerts are not public channels of the workspace: `#%s`\n"+
 		"Such a channel is misspelled, archived or private. The bot posts to a private channel only when it is invited there, "+
 		"and it cannot check that, so a failed message is reported at the end of the run.", len(channels), strings.Join(channels, "`, `#"))
@@ -179,18 +180,22 @@ const maxReportedOwners = 30
 
 // reportUnitTestsWithoutSubscriber tells which owners have performance unit tests that nobody subscribed to: the
 // messages about those tests go to the fallback channel, where the owner does not see them.
-func reportUnitTestsWithoutSubscriber(client *http.Client, config *alerts.Config, backend setting.Backend) {
+func reportUnitTestsWithoutSubscriber(client *http.Client, backendUrl string, config *alerts.Config, backend setting.Backend) {
 	groups, fallback, err := setting.FindUnitTestsWithoutSubscriber(config, backend)
 	if err != nil {
 		// The failed request is already reported: by the check of the owners or as a generator without settings.
 		slog.Error("failed to find the unit tests without a subscriber", "error", err)
 		return
 	}
-	if len(groups) == 0 {
-		return
-	}
-	slog.Warn("unit tests without a subscriber", "owners", len(groups), "fallback", fallback)
-	reportHealthThread(client, unitTestsWithoutSubscriberMessage(groups, fallback), unitTestsWithoutSubscriberReplies(groups))
+	slog.Info("unit tests without a subscriber", "owners", len(groups), "fallback", fallback)
+	current := testsByOwner(groups)
+	sendStandingReport(client, backendUrl, unitTestsWithoutSubscriberReport, current, func(previous map[string][]string) standingReport {
+		return standingReport{
+			full:    unitTestsWithoutSubscriberMessage(groups, fallback),
+			details: unitTestsWithoutSubscriberReplies(groups),
+			changes: unitTestsWithoutSubscriberChanges(previous, current, fallback),
+		}
+	})
 }
 
 func ownerLabel(owner string) string {
@@ -200,7 +205,11 @@ func ownerLabel(owner string) string {
 	return "`" + owner + "`"
 }
 
+// unitTestsWithoutSubscriberMessage is empty when every test has a subscriber.
 func unitTestsWithoutSubscriberMessage(groups []setting.UnitTestsWithoutSubscriber, fallback string) string {
+	if len(groups) == 0 {
+		return ""
+	}
 	total := 0
 	for _, group := range groups {
 		total += len(group.Tests)
@@ -231,9 +240,7 @@ func unitTestsWithoutSubscriberReplies(groups []setting.UnitTestsWithoutSubscrib
 		for _, test := range group.Tests {
 			counts[testPackage(test)]++
 		}
-		packages := slices.SortedFunc(maps.Keys(counts), func(a, b string) int {
-			return cmp.Or(cmp.Compare(counts[b], counts[a]), cmp.Compare(a, b))
-		})
+		packages := sortedByCount(counts)
 		var text strings.Builder
 		fmt.Fprintf(&text, "%s: %d", ownerLabel(group.Owner), len(group.Tests))
 		for i, name := range packages {
@@ -273,19 +280,18 @@ func reportEmptyGenerators(client *http.Client, names []string) {
 }
 
 func reportHealth(client *http.Client, text string) {
-	reportHealthThread(client, text, nil)
+	if err := sendHealthThread(client, text, nil); err != nil {
+		slog.Error("failed to send health message to slack", "error", err)
+	}
 }
 
-// reportHealthThread sends the details as replies to the health message.
-func reportHealthThread(client *http.Client, text string, details []string) {
+// sendHealthThread sends the message to the health channel and the details as replies to it.
+func sendHealthThread(client *http.Client, text string, details []string) error {
 	channel := os.Getenv("HEALTH_SLACK_CHANNEL")
 	if channel == "" {
-		return
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	err := detector.SendSlackThread(ctx, client, detector.SlackMessage{Channel: channel, Text: text}, details)
-	if err != nil {
-		slog.Error("failed to send health message to slack", "error", err, "channel", channel)
-	}
+	return detector.SendSlackThread(ctx, client, detector.SlackMessage{Channel: channel, Text: text}, details)
 }

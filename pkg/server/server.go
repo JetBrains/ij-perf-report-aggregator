@@ -116,6 +116,8 @@ func Serve(dbUrl string, natsUrl string) error {
 		r.Get("/codeOwnerGroups", meta.CreateGetCodeOwnerGroupsHandler())
 		r.Post("/accidentsAroundDate*", meta.CreateGetAccidentsAroundDateRequestHandler(dbpool))
 		r.Post("/missingData", meta.CreatePostMissingDataRequestHandler(dbpool))
+		r.Get("/detectorReportState", meta.CreateGetDetectorReportStateHandler(dbpool))
+		r.Post("/detectorReportState", meta.CreatePostDetectorReportStateHandler(dbpool))
 		r.Post("/grafanaViews", meta.CreatePostGrafanaViewHandler(dbpool))
 		r.Get("/grafanaViews/uniqueUsers", meta.CreateGetGrafanaUniqueUsersHandler(dbpool))
 		r.Route("/youtrack", func(r chi.Router) {

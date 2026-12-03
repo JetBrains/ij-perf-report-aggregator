@@ -485,13 +485,14 @@ function handleCloseClick() {
   vm.close()
 }
 
+const isPerfintDb = serverConfigurator?.db == "perfint" || serverConfigurator?.db == "perfintDev"
+
 async function getChangesUrl() {
   if (serverConfigurator?.table == null) {
     window.open(vm.data.value?.changesUrl)
   } else if (vm.data.value?.installerId ?? vm.data.value?.buildId) {
-    const db = serverConfigurator.db
-    if (db == "perfint" || db == "perfintDev") {
-      const type = await getTeamcityBuildType(db, serverConfigurator.table, vm.data.value.buildId)
+    if (isPerfintDb) {
+      const type = await getTeamcityBuildType(serverConfigurator.db, serverConfigurator.table, vm.data.value.buildId)
       window.open(`${tcUrl}buildConfiguration/${type}/${vm.data.value.buildId}?buildTab=changes`)
     } else {
       window.open(vm.data.value.changesUrl)
@@ -505,7 +506,7 @@ async function openArtifactsUrl(data: InfoData | null) {
 }
 
 // opentelemetry.json is published inside logs-*.zip of perfint tests only
-const jaegerSupported = computed(() => serverConfigurator?.db == "perfint" || serverConfigurator?.db == "perfintDev")
+const jaegerSupported = isPerfintDb
 const jaegerLoading = ref(false)
 
 async function openJaegerTrace() {
@@ -513,6 +514,7 @@ async function openJaegerTrace() {
   if (value == null || jaegerLoading.value) return
   // open the tab within the click so the popup blocker lets it through, and navigate once the trace is in Jaeger
   const tab = window.open("", "_blank")
+  if (tab != null) showJaegerLoadingPage(tab, value.projectName)
   jaegerLoading.value = true
   try {
     const url = await getJaegerTraceUrl(value.buildId, value.projectName)
@@ -532,6 +534,29 @@ async function openJaegerTrace() {
   } finally {
     jaegerLoading.value = false
   }
+}
+
+// the upload can take minutes for a large trace, so tell the user what the blank tab is waiting for
+function showJaegerLoadingPage(tab: Window, projectName: string) {
+  const doc = tab.document
+  doc.title = "Uploading trace to Jaeger…"
+  const style = doc.createElement("style")
+  style.textContent = `
+    :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+    body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; padding: 0 16px; }
+    .spinner { width: 28px; height: 28px; border: 3px solid color-mix(in srgb, currentColor 20%, transparent); border-top-color: currentColor; border-radius: 50%; animation: spin 0.8s linear infinite; }
+    .hint { opacity: 0.6; font-size: 14px; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  `
+  const spinner = doc.createElement("div")
+  spinner.className = "spinner"
+  const title = doc.createElement("div")
+  title.textContent = `Uploading the trace of ${projectName} to Jaeger…`
+  const hint = doc.createElement("div")
+  hint.className = "hint"
+  hint.textContent = "Large traces can take a few minutes. This tab opens Jaeger when the trace is ready."
+  doc.head.append(style)
+  doc.body.append(spinner, title, hint)
 }
 
 async function openSpaceUrl() {

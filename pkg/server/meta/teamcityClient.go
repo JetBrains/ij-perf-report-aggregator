@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -127,12 +128,17 @@ func (client *TeamCityClient) getArtifactChildren(ctx context.Context, buildId i
 	return children, nil
 }
 
+var errArtifactNotFound = errors.New("artifact not found")
+
 func (client *TeamCityClient) getDownloadArtifactResponse(ctx context.Context, buildId int, filePath string) (*http.Response, error) {
 	endpoint := fmt.Sprintf("/app/rest/builds/id:%d/artifacts/content/%s", buildId, filePath)
 	resp, err := client.makeRequest(ctx, endpoint, nil)
 	if err != nil {
 		if resp != nil {
 			resp.Body.Close()
+			if resp.StatusCode == http.StatusNotFound {
+				return nil, errArtifactNotFound
+			}
 		}
 		return nil, err
 	}

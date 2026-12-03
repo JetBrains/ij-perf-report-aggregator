@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -43,8 +44,7 @@ type JaegerTraceRequest struct {
 }
 
 type JaegerTraceResponse struct {
-	Url      string   `json:"url"`
-	TraceIds []string `json:"traceIds"`
+	Url string `json:"url"`
 }
 
 func CreatePostJaegerTrace() http.HandlerFunc {
@@ -60,10 +60,11 @@ func CreatePostJaegerTrace() http.HandlerFunc {
 			return
 		}
 
-		// concurrent clicks on the same test would otherwise push the same trace twice
+		// concurrent clicks on the same test would otherwise push the same trace twice;
+		// a multi-gigabyte file takes minutes to stream, hence the long timeout that outlives the request
 		key := strconv.Itoa(params.BuildId) + "|" + params.ProjectName
 		result, err, _ := jaegerUploads.Do(key, func() (any, error) {
-			ctx, cancel := context.WithTimeout(context.WithoutCancel(request.Context()), 2*time.Minute)
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(request.Context()), 15*time.Minute)
 			defer cancel()
 			return uploadTestTracesToJaeger(ctx, params.BuildId, params.ProjectName)
 		})
@@ -83,7 +84,7 @@ func CreatePostJaegerTrace() http.HandlerFunc {
 			return
 		}
 		writer.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(writer).Encode(JaegerTraceResponse{Url: jaeger.searchUrl(traceIds), TraceIds: traceIds})
+		_ = json.NewEncoder(writer).Encode(JaegerTraceResponse{Url: jaeger.searchUrl(traceIds)})
 	}
 }
 
@@ -94,55 +95,194 @@ func uploadTestTracesToJaeger(ctx context.Context, buildId int, projectName stri
 		return nil, fmt.Errorf("cannot list TeamCity artifacts of %s: %w", dir, err)
 	}
 
-	var traceIds []string
+	var traceIds, pushedMarkers []string
 	for _, child := range children {
 		if !strings.HasPrefix(child, "logs-") || !strings.HasSuffix(child, ".zip") {
 			continue
 		}
 		artifactPath := dir + "/" + child + "!/" + otelArtifactName
-		file, err := downloadOtelFile(ctx, buildId, artifactPath)
-		if errors.Is(err, errOtelFileNotInArchive) {
-			continue
-		}
+		markerId := jaegerTraceId(buildId, artifactPath, "marker")
+		traceCount, exists, err := jaeger.markerTraceCount(ctx, markerId)
 		if err != nil {
 			return nil, err
 		}
-		for _, trace := range file.Data {
-			traceId := jaegerTraceId(buildId, artifactPath, trace.TraceID)
-			if err := jaeger.ensureTrace(ctx, traceId, trace); err != nil {
+		if !exists {
+			traceCount, err = pushOtelFile(ctx, buildId, artifactPath)
+			if errors.Is(err, errOtelFileNotInArchive) {
+				continue
+			}
+			if err != nil {
 				return nil, err
 			}
-			traceIds = append(traceIds, traceId)
+			if err := jaeger.pushMarker(ctx, markerId, traceCount); err != nil {
+				return nil, err
+			}
+			pushedMarkers = append(pushedMarkers, markerId)
+		}
+		for i := range traceCount {
+			traceIds = append(traceIds, jaegerTraceId(buildId, artifactPath, strconv.Itoa(i)))
 		}
 	}
 	if len(traceIds) == 0 {
 		return nil, errNoOtelFile
 	}
+	if err := jaeger.waitForTraces(ctx, pushedMarkers); err != nil {
+		return nil, err
+	}
 	return traceIds, nil
 }
 
-func downloadOtelFile(ctx context.Context, buildId int, artifactPath string) (*jaegerFile, error) {
-	resp, err := teamCityClient.makeRequest(ctx, fmt.Sprintf("/app/rest/builds/id:%d/artifacts/content/%s", buildId, artifactPath), nil)
-	if resp != nil {
-		defer resp.Body.Close()
+// pushOtelFile streams the file from TeamCity to Jaeger and returns the number of pushed traces.
+// The file can be gigabytes, so it is never held in memory as a whole.
+func pushOtelFile(ctx context.Context, buildId int, artifactPath string) (int, error) {
+	resp, err := teamCityClient.getDownloadArtifactResponse(ctx, buildId, artifactPath)
+	if errors.Is(err, errArtifactNotFound) {
+		return 0, errOtelFileNotInArchive
 	}
 	if err != nil {
-		if resp != nil && resp.StatusCode == http.StatusNotFound {
-			return nil, errOtelFileNotInArchive
+		return 0, fmt.Errorf("cannot download %s from TeamCity: %w", artifactPath, err)
+	}
+	defer resp.Body.Close()
+
+	traceCount, err := streamJaegerFile(resp.Body, otlpBatchSpans, func(traceIndex int, processes map[string]jaegerProcess, spans []jaegerSpan) error {
+		traceId := jaegerTraceId(buildId, artifactPath, strconv.Itoa(traceIndex))
+		return jaeger.push(ctx, jaegerToOtlp(traceId, jaegerTrace{Spans: spans, Processes: processes}))
+	})
+	if err != nil {
+		return 0, fmt.Errorf("cannot push %s to Jaeger: %w", artifactPath, err)
+	}
+	return traceCount, nil
+}
+
+// Spans are pushed in batches: Jaeger merges spans of one trace ID from separate requests,
+// and a batch keeps both the memory and the OTLP request size bounded.
+const otlpBatchSpans = 5000
+
+// streamJaegerFile decodes a Jaeger JSON export span by span and calls push for every batch of at most batchSize spans.
+// It relies on the IDE writing "processes" before "spans", so the spans can be converted while streaming.
+// Traces without spans are skipped and do not get an index. It returns the number of traces with spans.
+func streamJaegerFile(r io.Reader, batchSize int, push func(traceIndex int, processes map[string]jaegerProcess, spans []jaegerSpan) error) (int, error) {
+	dec := json.NewDecoder(r)
+	traceCount := 0
+	err := decodeObject(dec, func(key string) error {
+		if key != "data" {
+			return skipValue(dec)
 		}
-		return nil, fmt.Errorf("cannot download %s from TeamCity: %w", artifactPath, err)
+		return decodeArray(dec, func() error {
+			var processes map[string]jaegerProcess
+			hasSpans := false
+			err := decodeObject(dec, func(key string) error {
+				switch key {
+				case "processes":
+					return dec.Decode(&processes)
+				case "spans":
+					if processes == nil {
+						return errors.New(`"processes" must precede "spans"`)
+					}
+					batch := make([]jaegerSpan, 0, batchSize)
+					flush := func() error {
+						if len(batch) == 0 {
+							return nil
+						}
+						hasSpans = true
+						err := push(traceCount, processes, batch)
+						batch = batch[:0]
+						return err
+					}
+					err := decodeArray(dec, func() error {
+						batch = append(batch, jaegerSpan{})
+						if err := dec.Decode(&batch[len(batch)-1]); err != nil {
+							return err
+						}
+						if len(batch) == batchSize {
+							return flush()
+						}
+						return nil
+					})
+					if err != nil {
+						return err
+					}
+					return flush()
+				default:
+					return skipValue(dec)
+				}
+			})
+			if hasSpans {
+				traceCount++
+			}
+			return err
+		})
+	})
+	return traceCount, err
+}
+
+func decodeObject(dec *json.Decoder, onKey func(key string) error) error {
+	if err := expectDelim(dec, '{'); err != nil {
+		return err
 	}
-	var file jaegerFile
-	if err := json.NewDecoder(resp.Body).Decode(&file); err != nil {
-		return nil, fmt.Errorf("cannot parse %s: %w", artifactPath, err)
+	for dec.More() {
+		token, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		key, ok := token.(string)
+		if !ok {
+			return fmt.Errorf("expected an object key, got %v", token)
+		}
+		if err := onKey(key); err != nil {
+			return err
+		}
 	}
-	return &file, nil
+	return expectDelim(dec, '}')
+}
+
+func decodeArray(dec *json.Decoder, onElement func() error) error {
+	if err := expectDelim(dec, '['); err != nil {
+		return err
+	}
+	for dec.More() {
+		if err := onElement(); err != nil {
+			return err
+		}
+	}
+	return expectDelim(dec, ']')
+}
+
+func expectDelim(dec *json.Decoder, delim json.Delim) error {
+	token, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	if token != delim {
+		return fmt.Errorf("expected %v, got %v", delim, token)
+	}
+	return nil
+}
+
+// skipValue consumes the next value token by token, so skipping a large value does not buffer it.
+func skipValue(dec *json.Decoder) error {
+	depth := 0
+	for {
+		token, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		switch token {
+		case json.Delim('{'), json.Delim('['):
+			depth++
+		case json.Delim('}'), json.Delim(']'):
+			depth--
+		}
+		if depth == 0 {
+			return nil
+		}
+	}
 }
 
 // jaegerTraceId is derived from the artifact, so a repeated click finds the already pushed trace instead of
-// duplicating it, and traces of different builds never collide even if the IDE reused an ID.
-func jaegerTraceId(buildId int, artifactPath string, originalTraceId string) string {
-	sum := sha256.Sum256([]byte(strconv.Itoa(buildId) + "|" + artifactPath + "|" + originalTraceId))
+// duplicating it, and traces of different builds never collide.
+func jaegerTraceId(buildId int, artifactPath string, suffix string) string {
+	sum := sha256.Sum256([]byte(strconv.Itoa(buildId) + "|" + artifactPath + "|" + suffix))
 	return hex.EncodeToString(sum[:16])
 }
 
@@ -160,16 +300,8 @@ func (c *jaegerClient) searchUrl(traceIds []string) string {
 	return c.baseUrl + "/search?" + query.Encode()
 }
 
-func (c *jaegerClient) ensureTrace(ctx context.Context, traceId string, trace jaegerTrace) error {
-	exists, err := c.traceExists(ctx, traceId)
-	if err != nil {
-		return err
-	}
-	if exists {
-		return nil
-	}
-
-	body, err := json.Marshal(jaegerToOtlp(traceId, trace))
+func (c *jaegerClient) push(ctx context.Context, request otlpRequest) error {
+	body, err := json.Marshal(request)
 	if err != nil {
 		return err
 	}
@@ -187,14 +319,89 @@ func (c *jaegerClient) ensureTrace(ctx context.Context, traceId string, trace ja
 		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
 		return fmt.Errorf("jaeger rejected the trace: %s %s", resp.Status, respBody)
 	}
+	return nil
+}
 
-	// ingestion is asynchronous: wait until the trace is queryable so the link does not open an empty page
-	for range 20 {
-		exists, err = c.traceExists(ctx, traceId)
-		if err != nil {
-			return err
+// The marker is a one-span trace pushed after all traces of a file, so its presence means the upload completed
+// (an interrupted upload is redone instead of leaving a truncated trace), and it is cheap to look up
+// while the traces themselves can be gigabytes.
+const (
+	markerServiceName   = "ij-perf-upload-marker"
+	markerTraceCountTag = "ij_perf.trace_count"
+)
+
+func (c *jaegerClient) pushMarker(ctx context.Context, markerId string, traceCount int) error {
+	serviceName := markerServiceName
+	count := strconv.Itoa(traceCount)
+	now := strconv.FormatInt(time.Now().UnixNano(), 10)
+	return c.push(ctx, otlpRequest{ResourceSpans: []otlpResourceSpans{{
+		Resource: otlpResource{Attributes: []otlpKV{{Key: "service.name", Value: otlpAnyValue{StringValue: &serviceName}}}},
+		ScopeSpans: []otlpScopeSpans{{Spans: []otlpSpan{{
+			TraceId:           markerId,
+			SpanId:            "0000000000000001",
+			Name:              "upload",
+			Kind:              otlpSpanKindInternal,
+			StartTimeUnixNano: now,
+			EndTimeUnixNano:   now,
+			Attributes:        []otlpKV{{Key: markerTraceCountTag, Value: otlpAnyValue{IntValue: &count}}},
+		}}}},
+	}}})
+}
+
+// markerTraceCount returns the trace count recorded by the marker, and false if there is no marker yet.
+func (c *jaegerClient) markerTraceCount(ctx context.Context, markerId string) (int, bool, error) {
+	resp, err := c.getTrace(ctx, markerId)
+	if errors.Is(err, errTraceNotFound) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	defer resp.Body.Close()
+	var file jaegerFile
+	if err := json.NewDecoder(resp.Body).Decode(&file); err != nil {
+		return 0, false, fmt.Errorf("cannot parse Jaeger upload marker: %w", err)
+	}
+	count, err := parseMarkerTraceCount(file)
+	return count, err == nil, err
+}
+
+func parseMarkerTraceCount(file jaegerFile) (int, error) {
+	for _, trace := range file.Data {
+		for _, span := range trace.Spans {
+			for _, tag := range span.Tags {
+				if tag.Key == markerTraceCountTag {
+					var count int
+					if err := json.Unmarshal(tag.Value, &count); err != nil {
+						return 0, fmt.Errorf("invalid %s: %w", markerTraceCountTag, err)
+					}
+					return count, nil
+				}
+			}
 		}
-		if exists {
+	}
+	return 0, fmt.Errorf("jaeger upload marker has no %s", markerTraceCountTag)
+}
+
+// waitForTraces waits until the given traces are queryable (ingestion is asynchronous), so the link does not
+// open an empty page.
+func (c *jaegerClient) waitForTraces(ctx context.Context, traceIds []string) error {
+	pending := traceIds
+	for range 20 {
+		var stillPending []string
+		for _, traceId := range pending {
+			resp, err := c.getTrace(ctx, traceId)
+			if errors.Is(err, errTraceNotFound) {
+				stillPending = append(stillPending, traceId)
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			resp.Body.Close()
+		}
+		pending = stillPending
+		if len(pending) == 0 {
 			return nil
 		}
 		select {
@@ -206,24 +413,27 @@ func (c *jaegerClient) ensureTrace(ctx context.Context, traceId string, trace ja
 	return nil
 }
 
-func (c *jaegerClient) traceExists(ctx context.Context, traceId string) (bool, error) {
+var errTraceNotFound = errors.New("trace not found in Jaeger")
+
+// getTrace returns errTraceNotFound if Jaeger has no such trace. The caller closes the body.
+func (c *jaegerClient) getTrace(ctx context.Context, traceId string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseUrl+"/api/traces/"+traceId, http.NoBody)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return false, fmt.Errorf("cannot query Jaeger: %w", err)
+		return nil, fmt.Errorf("cannot query Jaeger: %w", err)
 	}
-	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, resp.Body)
 	switch resp.StatusCode {
 	case http.StatusOK:
-		return true, nil
+		return resp, nil
 	case http.StatusNotFound:
-		return false, nil
+		resp.Body.Close()
+		return nil, errTraceNotFound
 	default:
-		return false, fmt.Errorf("jaeger trace lookup failed: %s", resp.Status)
+		resp.Body.Close()
+		return nil, fmt.Errorf("jaeger trace lookup failed: %s", resp.Status)
 	}
 }
 
@@ -362,11 +572,7 @@ func jaegerToOtlp(traceId string, trace jaegerTrace) otlpRequest {
 		spansByProcess[span.ProcessID] = append(spansByProcess[span.ProcessID], otlp)
 	}
 
-	processIds := make([]string, 0, len(spansByProcess))
-	for id := range spansByProcess {
-		processIds = append(processIds, id)
-	}
-	slices.Sort(processIds)
+	processIds := slices.Sorted(maps.Keys(spansByProcess))
 
 	result := otlpRequest{ResourceSpans: make([]otlpResourceSpans, 0, len(processIds))}
 	for _, id := range processIds {

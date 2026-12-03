@@ -33,6 +33,8 @@ var (
 	jaeger        = newJaegerClient(cmp.Or(os.Getenv("JAEGER_URL"), defaultJaegerURL))
 	jaegerUploads singleflight.Group
 	errNoOtelFile = errors.New("no " + otelArtifactName + " found in the test artifacts")
+	// a logs-*.zip without opentelemetry.json, e.g. a run that failed before the export
+	errOtelFileNotInArchive = errors.New(otelArtifactName + " is not in the archive")
 )
 
 type JaegerTraceRequest struct {
@@ -75,7 +77,11 @@ func CreatePostJaegerTrace() http.HandlerFunc {
 			return
 		}
 
-		traceIds := result.([]string)
+		traceIds, ok := result.([]string)
+		if !ok {
+			http.Error(writer, "unexpected upload result", http.StatusInternalServerError)
+			return
+		}
 		writer.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(writer).Encode(JaegerTraceResponse{Url: jaeger.searchUrl(traceIds), TraceIds: traceIds})
 	}
@@ -95,11 +101,11 @@ func uploadTestTracesToJaeger(ctx context.Context, buildId int, projectName stri
 		}
 		artifactPath := dir + "/" + child + "!/" + otelArtifactName
 		file, err := downloadOtelFile(ctx, buildId, artifactPath)
+		if errors.Is(err, errOtelFileNotInArchive) {
+			continue
+		}
 		if err != nil {
 			return nil, err
-		}
-		if file == nil {
-			continue
 		}
 		for _, trace := range file.Data {
 			traceId := jaegerTraceId(buildId, artifactPath, trace.TraceID)
@@ -115,7 +121,6 @@ func uploadTestTracesToJaeger(ctx context.Context, buildId int, projectName stri
 	return traceIds, nil
 }
 
-// downloadOtelFile returns nil when the archive has no such file.
 func downloadOtelFile(ctx context.Context, buildId int, artifactPath string) (*jaegerFile, error) {
 	resp, err := teamCityClient.makeRequest(ctx, fmt.Sprintf("/app/rest/builds/id:%d/artifacts/content/%s", buildId, artifactPath), nil)
 	if resp != nil {
@@ -123,7 +128,7 @@ func downloadOtelFile(ctx context.Context, buildId int, artifactPath string) (*j
 	}
 	if err != nil {
 		if resp != nil && resp.StatusCode == http.StatusNotFound {
-			return nil, nil
+			return nil, errOtelFileNotInArchive
 		}
 		return nil, fmt.Errorf("cannot download %s from TeamCity: %w", artifactPath, err)
 	}
@@ -185,7 +190,7 @@ func (c *jaegerClient) ensureTrace(ctx context.Context, traceId string, trace ja
 
 	// ingestion is asynchronous: wait until the trace is queryable so the link does not open an empty page
 	for range 20 {
-		exists, err := c.traceExists(ctx, traceId)
+		exists, err = c.traceExists(ctx, traceId)
 		if err != nil {
 			return err
 		}

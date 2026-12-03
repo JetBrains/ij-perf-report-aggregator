@@ -43,6 +43,7 @@ const allProjects = [
   "caddy/completion/interface",
   "caddy/completion/import",
   "localAi/go-to-all-with-warmup/version.go/typingLetterByLetter",
+  "localAi/new-se-go-to-all-with-warmup/version.go/typingLetterByLetter",
   "act/typing",
   "delve/inspection",
   "kubernetes/inspection",
@@ -67,7 +68,7 @@ const chartsDeclaration: ChartDefinition[] = [
   {
     labels: ["SearchEverywhere"],
     measures: ["searchEverywhere"],
-    projects: ["localAi/go-to-all-with-warmup/version.go/typingLetterByLetter"],
+    projects: ["localAi/go-to-all-with-warmup/version.go/typingLetterByLetter", "localAi/new-se-go-to-all-with-warmup/version.go/typingLetterByLetter"],
   },
   {
     labels: ["TypingCodeAnalysis"],

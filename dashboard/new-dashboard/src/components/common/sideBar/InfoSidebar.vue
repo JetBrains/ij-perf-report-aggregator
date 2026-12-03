@@ -292,6 +292,20 @@
           <SpaceIcon class="w-4 h-4" />
           Commits
         </a>
+        <a
+          v-if="jaegerSupported"
+          v-tooltip.bottom="'Open the test\'s opentelemetry.json in Jaeger'"
+          class="flex gap-1.5 items-center transition duration-150 ease-out"
+          :class="jaegerLoading ? 'opacity-50 cursor-wait' : 'hover:text-darker cursor-pointer'"
+          @click="openJaegerTrace"
+          @click.middle="openJaegerTrace"
+        >
+          <i
+            class="pi text-sm"
+            :class="jaegerLoading ? 'pi-spin pi-spinner' : 'pi-sitemap'"
+          />
+          Trace
+        </a>
       </div>
 
       <div
@@ -377,7 +391,8 @@ import LlmAnalysisDialog from "../llmAnalysis/LlmAnalysisDialog.vue"
 import { injectOrError, injectOrNull } from "../../../shared/injectionKeys"
 import { accidentsConfiguratorKey, llmAnalysesConfiguratorKey, serverConfiguratorKey, sidebarVmKey, youtrackClientKey } from "../../../shared/keys"
 import { getMetricDescription } from "../../../shared/metricsDescription"
-import { checkTeamcityArtifactsExist, getTeamcityBuildCounter, getTeamcityBuildType } from "../../../util/artifacts"
+import { checkTeamcityArtifactsExist, getJaegerTraceUrl, getTeamcityBuildCounter, getTeamcityBuildType } from "../../../util/artifacts"
+import { useToast } from "openvue/usetoast"
 import { replaceToLink } from "../../../util/linkReplacer"
 import BranchIcon from "../BranchIcon.vue"
 import SpaceIcon from "../SpaceIcon.vue"
@@ -437,6 +452,7 @@ const accidentsConfigurator = injectOrNull(accidentsConfiguratorKey)
 const data = computed(() => vm.data.value)
 
 const router = useRouter()
+const toast = useToast()
 const llmAnalysesConfigurator = new LlmAnalysesConfigurator(serverConfigurator, router, timerangeConfigurator)
 provide(llmAnalysesConfiguratorKey, llmAnalysesConfigurator)
 watch(
@@ -486,6 +502,36 @@ async function getChangesUrl() {
 async function openArtifactsUrl(data: InfoData | null) {
   if (artifactsExist.value === false) return
   window.open(await getArtifactsUrl(data, serverConfigurator))
+}
+
+// opentelemetry.json is published inside logs-*.zip of perfint tests only
+const jaegerSupported = computed(() => serverConfigurator?.db == "perfint" || serverConfigurator?.db == "perfintDev")
+const jaegerLoading = ref(false)
+
+async function openJaegerTrace() {
+  const value = vm.data.value
+  if (value == null || jaegerLoading.value) return
+  // open the tab within the click so the popup blocker lets it through, and navigate once the trace is in Jaeger
+  const tab = window.open("", "_blank")
+  jaegerLoading.value = true
+  try {
+    const url = await getJaegerTraceUrl(value.buildId, value.projectName)
+    if (tab == null) {
+      window.open(url)
+    } else {
+      tab.location.href = url
+    }
+  } catch (error) {
+    tab?.close()
+    toast.add({
+      severity: "error",
+      summary: "Cannot open trace in Jaeger",
+      detail: error instanceof Error ? error.message : String(error),
+      life: 8000,
+    })
+  } finally {
+    jaegerLoading.value = false
+  }
 }
 
 async function openSpaceUrl() {

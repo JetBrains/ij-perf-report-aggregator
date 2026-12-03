@@ -133,6 +133,7 @@ func Serve(dbUrl string, natsUrl string) error {
 			r.Get("/buildCounter", meta.HandleGetTeamCityBuildCounter())
 			r.Get("/buildInfo", meta.HandleGetTeamCityBuildInfo())
 			r.Get("/artifactsExist", meta.HandleGetTeamCityArtifactsExist())
+			r.Post("/jaegerTrace", meta.CreatePostJaegerTrace())
 		})
 		r.Route("/llm/analyses", func(r chi.Router) {
 			r.Post("/", meta.CreatePostStartLlmAnalysis(dbpool))

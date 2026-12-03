@@ -65,3 +65,18 @@ export function getTeamcityBuildType(db: string, table: string, id: number): Pro
     })
   })
 }
+
+//The backend pushes the test's opentelemetry.json from TeamCity to Jaeger and returns a link to the trace.
+export async function getJaegerTraceUrl(buildId: number, projectName: string): Promise<string> {
+  const response = await fetch(`${ServerWithCompressConfigurator.DEFAULT_SERVER_URL}/api/meta/teamcity/jaegerTrace`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ buildId, projectName }),
+  })
+  if (!response.ok) {
+    const message = await response.text()
+    throw new Error(message.trim() || `${response.status} ${response.statusText}`)
+  }
+  const data = (await response.json()) as { url: string }
+  return data.url
+}

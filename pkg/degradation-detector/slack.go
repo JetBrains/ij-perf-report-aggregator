@@ -161,7 +161,11 @@ func SendSlackThread(ctx context.Context, client *http.Client, slackMessage Slac
 	if slackToken == "" {
 		return errors.New("SLACK_TOKEN is not set")
 	}
-	return sendSlackThread(ctx, slack.New(slackToken, slack.OptionHTTPClient(client)), slackMessage, replies)
+	err := sendSlackThread(ctx, slack.New(slackToken, slack.OptionHTTPClient(client)), slackMessage, replies)
+	if err != nil {
+		slackFailures.record(slackMessage.Channel, err)
+	}
+	return err
 }
 
 func sendSlackThread(ctx context.Context, api *slack.Client, slackMessage SlackMessage, replies []string) error {

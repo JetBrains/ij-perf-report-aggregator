@@ -55,6 +55,7 @@ func main() {
 	})
 
 	wg.Wait()
+	reportSlackFailures(client, detector.SlackFailures())
 	slog.Info("finished")
 }
 
@@ -118,7 +119,59 @@ func collectSettings(config *alerts.Config, backendUrl string, client *http.Clie
 		reportEmptyGenerators(client, empty)
 	}
 	reportUnitTestsWithoutSubscriber(client, config, backend)
+	reportNonPublicSlackChannels(client, analysisSettings)
 	return analysisSettings
+}
+
+// reportNonPublicSlackChannels tells which channels of the settings the bot may fail to post to.
+func reportNonPublicSlackChannels(client *http.Client, settings []detector.Settings) {
+	seen := map[string]bool{}
+	var channels []string
+	for _, s := range settings {
+		if channel := s.SlackChannel(); !seen[channel] {
+			seen[channel] = true
+			channels = append(channels, channel)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	missing, err := detector.FindNonPublicSlackChannels(ctx, client, channels)
+	if err != nil {
+		slog.Error("failed to check the slack channels of the settings", "error", err)
+		return
+	}
+	slog.Info("slack channels checked", "channels", len(channels), "notPublic", missing)
+	if len(missing) > 0 {
+		reportHealth(client, nonPublicSlackChannelsMessage(missing))
+	}
+}
+
+func nonPublicSlackChannelsMessage(channels []string) string {
+	return fmt.Sprintf(":warning: %d Slack channels of the alerts are not public channels of the workspace: `#%s`\n"+
+		"Such a channel is misspelled, archived or private. The bot posts to a private channel only when it is invited there, "+
+		"and it cannot check that, so a failed message is reported at the end of the run.", len(channels), strings.Join(channels, "`, `#"))
+}
+
+// reportSlackFailures tells which channels did not get their messages: nobody sees an alert that Slack rejected.
+func reportSlackFailures(client *http.Client, failures []detector.SlackFailure) {
+	if len(failures) == 0 {
+		return
+	}
+	reportHealth(client, slackFailuresMessage(failures))
+}
+
+func slackFailuresMessage(failures []detector.SlackFailure) string {
+	total := 0
+	for _, failure := range failures {
+		total += failure.Count
+	}
+	var text strings.Builder
+	fmt.Fprintf(&text, ":rotating_light: degradation-analyzer failed to send %d Slack messages, so these alerts are lost:", total)
+	for _, failure := range failures {
+		fmt.Fprintf(&text, "\n• `#%s`: %d, the last error is `%s`", failure.Channel, failure.Count, failure.Error)
+	}
+	text.WriteString("\nFor `channel_not_found` or `not_in_channel`, fix the channel in ide-infrastructure-alerts or invite the bot to the channel.")
+	return text.String()
 }
 
 // maxReportedOwners keeps the health message short when many owners have no subscriber.

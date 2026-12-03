@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	detector "github.com/JetBrains/ij-perf-report-aggregator/pkg/degradation-detector"
 	"github.com/JetBrains/ij-perf-report-aggregator/pkg/degradation-detector/setting"
 	"github.com/stretchr/testify/assert"
 )
@@ -36,6 +37,26 @@ func TestUnitTestsWithoutSubscriberMessageLimitsOwners(t *testing.T) {
 	assert.Equal(t, maxReportedOwners, strings.Count(text, "\n• `Owner "))
 	assert.Contains(t, text, "\n• and 2 more owners\n")
 	assert.Len(t, unitTestsWithoutSubscriberReplies(groups), maxReportedOwners)
+}
+
+func TestNonPublicSlackChannelsMessage(t *testing.T) {
+	t.Parallel()
+	text := nonPublicSlackChannelsMessage([]string{"a-typo", "private-team"})
+
+	assert.True(t, strings.HasPrefix(text, ":warning: 2 Slack channels of the alerts are not public channels of the workspace: `#a-typo`, `#private-team`\n"), text)
+}
+
+func TestSlackFailuresMessage(t *testing.T) {
+	t.Parallel()
+	text := slackFailuresMessage([]detector.SlackFailure{
+		{Channel: "java", Count: 2, Error: "channel_not_found"},
+		{Channel: "rust", Count: 1, Error: "not_in_channel"},
+	})
+
+	assert.Equal(t, ":rotating_light: degradation-analyzer failed to send 3 Slack messages, so these alerts are lost:\n"+
+		"• `#java`: 2, the last error is `channel_not_found`\n"+
+		"• `#rust`: 1, the last error is `not_in_channel`\n"+
+		"For `channel_not_found` or `not_in_channel`, fix the channel in ide-infrastructure-alerts or invite the bot to the channel.", text)
 }
 
 func TestUnitTestsWithoutSubscriberReplies(t *testing.T) {

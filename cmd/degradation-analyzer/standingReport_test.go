@@ -74,13 +74,13 @@ func TestUnitTestsWithoutSubscriberChangesLimitPackages(t *testing.T) {
 		"• `Owner`: 7 in `a` (1), `b` (1), `c` (1), `d` (1), `e` (1), and 2 more packages")
 }
 
-func TestNonPublicSlackChannelsChanges(t *testing.T) {
+func TestUnreachableSlackChannelsChanges(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, ":information_source: The Slack channels of the alerts that are not public channels of the workspace changed: 2 → 2.\n"+
-		"New, so misspelled, archived or private: `#a-typo`\n"+
-		"No longer there, because they are public now or left the settings: `#fixed`",
-		nonPublicSlackChannelsChanges([]string{"fixed", "private-team"}, []string{"a-typo", "private-team"}))
-	assert.Empty(t, nonPublicSlackChannelsChanges([]string{"private-team"}, []string{"private-team"}))
-	assert.Empty(t, nonPublicSlackChannelsChanges(nil, nil))
-	assert.Empty(t, nonPublicSlackChannelsMessage(nil))
+	assert.Equal(t, ":information_source: The Slack channels of the alerts that the bot cannot post to changed: 2 → 2.\n"+
+		"New: `#a-typo`\n"+
+		"Such a channel is misspelled, archived, or private without the bot in it.\n"+
+		"No longer there, because the bot can post to them now or they left the settings: `#fixed`",
+		unreachableSlackChannelsChanges([]string{"fixed", "private-team"}, []string{"a-typo", "private-team"}, true))
+	assert.Empty(t, unreachableSlackChannelsChanges([]string{"private-team"}, []string{"private-team"}, true))
+	assert.Empty(t, unreachableSlackChannelsChanges(nil, nil, true))
 }

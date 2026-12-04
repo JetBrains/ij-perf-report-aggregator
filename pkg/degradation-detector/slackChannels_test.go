@@ -11,62 +11,89 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// newSlackChannelsStub answers conversations.list with one page per cursor, and with a 429 for the first call.
-func newSlackChannelsStub(t *testing.T, pages map[string]string) (*slack.Client, *[]string) {
+// slackChannelsCall is one request of conversations.list.
+type slackChannelsCall struct{ types, cursor string }
+
+// newSlackChannelsStub answers conversations.list with the page of the requested types and cursor, and with a 429
+// for the first call.
+func newSlackChannelsStub(t *testing.T, pages map[slackChannelsCall]string) (*slack.Client, *[]slackChannelsCall) {
 	t.Helper()
-	var cursors []string
+	var calls []slackChannelsCall
+	rateLimited := false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.NoError(t, r.ParseForm())
-		assert.Equal(t, "public_channel", r.Form.Get("types"))
 		assert.Equal(t, "true", r.Form.Get("exclude_archived"))
-		if len(cursors) == 0 {
-			cursors = append(cursors, "rate limited")
+		if !rateLimited {
+			rateLimited = true
 			w.Header().Set("Retry-After", "0")
 			w.WriteHeader(http.StatusTooManyRequests)
 			return
 		}
-		cursors = append(cursors, r.Form.Get("cursor"))
+		call := slackChannelsCall{r.Form.Get("types"), r.Form.Get("cursor")}
+		calls = append(calls, call)
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(pages[r.Form.Get("cursor")]))
+		_, _ = w.Write([]byte(pages[call]))
 	}))
 	t.Cleanup(server.Close)
-	return slack.New("token", slack.OptionAPIURL(server.URL+"/")), &cursors
+	return slack.New("token", slack.OptionAPIURL(server.URL+"/")), &calls
 }
 
-func TestFindNonPublicSlackChannels(t *testing.T) {
+const (
+	allSlackChannels    = "public_channel,private_channel"
+	publicSlackChannels = "public_channel"
+)
+
+func TestFindUnreachableSlackChannels(t *testing.T) {
 	t.Parallel()
-	api, cursors := newSlackChannelsStub(t, map[string]string{
-		"":   `{"ok":true,"channels":[{"id":"C1","name":"java"},{"id":"C2","name":"other"}],"response_metadata":{"next_cursor":"p2"}}`,
-		"p2": `{"ok":true,"channels":[{"id":"C3","name":"rust"}],"response_metadata":{"next_cursor":""}}`,
+	api, calls := newSlackChannelsStub(t, map[slackChannelsCall]string{
+		{allSlackChannels, ""}:   `{"ok":true,"channels":[{"id":"C1","name":"java"},{"id":"G2","name":"private-team"}],"response_metadata":{"next_cursor":"p2"}}`,
+		{allSlackChannels, "p2"}: `{"ok":true,"channels":[{"id":"C3","name":"rust"}],"response_metadata":{"next_cursor":""}}`,
 	})
 
-	missing, err := findNonPublicSlackChannels(t.Context(), api, []string{"#rust", "java", "private-team", "", "C0123ABCDEF", "#a-typo"})
+	unreachable, privateKnown, err := findUnreachableSlackChannels(t.Context(), api,
+		[]string{"#rust", "java", "private-team", "private-without-bot", "", "C0123ABCDEF", "#a-typo"})
 
 	require.NoError(t, err)
-	assert.Equal(t, []string{"a-typo", "private-team"}, missing)
-	assert.Equal(t, []string{"rate limited", "", "p2"}, *cursors)
+	assert.True(t, privateKnown)
+	assert.Equal(t, []string{"a-typo", "private-without-bot"}, unreachable)
+	assert.Equal(t, []slackChannelsCall{{allSlackChannels, ""}, {allSlackChannels, "p2"}}, *calls)
 }
 
-func TestFindNonPublicSlackChannelsStopsWhenAllAreFound(t *testing.T) {
+func TestFindUnreachableSlackChannelsStopsWhenAllAreFound(t *testing.T) {
 	t.Parallel()
-	api, cursors := newSlackChannelsStub(t, map[string]string{
-		"": `{"ok":true,"channels":[{"id":"C1","name":"java"}],"response_metadata":{"next_cursor":"p2"}}`,
+	api, calls := newSlackChannelsStub(t, map[slackChannelsCall]string{
+		{allSlackChannels, ""}: `{"ok":true,"channels":[{"id":"C1","name":"java"}],"response_metadata":{"next_cursor":"p2"}}`,
 	})
 
-	missing, err := findNonPublicSlackChannels(t.Context(), api, []string{"java"})
+	unreachable, _, err := findUnreachableSlackChannels(t.Context(), api, []string{"java"})
 
 	require.NoError(t, err)
-	assert.Empty(t, missing)
-	assert.Equal(t, []string{"rate limited", ""}, *cursors)
+	assert.Empty(t, unreachable)
+	assert.Equal(t, []slackChannelsCall{{allSlackChannels, ""}}, *calls)
 }
 
-func TestFindNonPublicSlackChannelsReturnsSlackError(t *testing.T) {
+func TestFindUnreachableSlackChannelsWithoutThePrivateScope(t *testing.T) {
 	t.Parallel()
-	api, _ := newSlackChannelsStub(t, map[string]string{"": `{"ok":false,"error":"missing_scope"}`})
+	api, calls := newSlackChannelsStub(t, map[slackChannelsCall]string{
+		{allSlackChannels, ""}:    `{"ok":false,"error":"missing_scope","needed":"groups:read"}`,
+		{publicSlackChannels, ""}: `{"ok":true,"channels":[{"id":"C1","name":"java"}],"response_metadata":{"next_cursor":""}}`,
+	})
 
-	_, err := findNonPublicSlackChannels(t.Context(), api, []string{"java"})
+	unreachable, privateKnown, err := findUnreachableSlackChannels(t.Context(), api, []string{"java", "private-team"})
 
-	require.ErrorContains(t, err, "missing_scope")
+	require.NoError(t, err)
+	assert.False(t, privateKnown)
+	assert.Equal(t, []string{"private-team"}, unreachable)
+	assert.Equal(t, []slackChannelsCall{{allSlackChannels, ""}, {publicSlackChannels, ""}}, *calls)
+}
+
+func TestFindUnreachableSlackChannelsReturnsSlackError(t *testing.T) {
+	t.Parallel()
+	api, _ := newSlackChannelsStub(t, map[slackChannelsCall]string{{allSlackChannels, ""}: `{"ok":false,"error":"invalid_auth"}`})
+
+	_, _, err := findUnreachableSlackChannels(t.Context(), api, []string{"java"})
+
+	require.ErrorContains(t, err, "invalid_auth")
 }
 
 func TestSlackFailures(t *testing.T) {

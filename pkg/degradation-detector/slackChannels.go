@@ -62,21 +62,38 @@ func SlackFailures() []SlackFailure {
 	return slackFailures.list()
 }
 
-// FindNonPublicSlackChannels returns the channels that are not among the public channels of the workspace, sorted.
-// The bot posts to every public channel. Such a channel does not exist, is archived, or is private: the bot posts to
-// a private channel only as its member, and its token has no scope to list the private channels.
-func FindNonPublicSlackChannels(ctx context.Context, client *http.Client, channels []string) ([]string, error) {
+// FindUnreachableSlackChannels returns the channels that the bot cannot post to, sorted: the ones that are not among
+// the public channels of the workspace and the private channels with the bot. The bot posts to every public channel,
+// and to a private channel only as its member. Such a channel does not exist, is archived, or is private without the bot.
+//
+// Slack lists the private channels of the bot only for a token with the groups:read scope. Without the scope the
+// private channels are not known and the second result is false: every private channel is in the first result then.
+func FindUnreachableSlackChannels(ctx context.Context, client *http.Client, channels []string) ([]string, bool, error) {
 	slackToken := os.Getenv("SLACK_TOKEN")
 	if slackToken == "" {
-		return nil, errors.New("SLACK_TOKEN is not set")
+		return nil, false, errors.New("SLACK_TOKEN is not set")
 	}
-	return findNonPublicSlackChannels(ctx, slack.New(slackToken, slack.OptionHTTPClient(client)), channels)
+	return findUnreachableSlackChannels(ctx, slack.New(slackToken, slack.OptionHTTPClient(client)), channels)
+}
+
+func findUnreachableSlackChannels(ctx context.Context, api *slack.Client, channels []string) ([]string, bool, error) {
+	unreachable, err := findSlackChannelsOutside(ctx, api, channels, []string{"public_channel", "private_channel"})
+	if err == nil {
+		return unreachable, true, nil
+	}
+	if !strings.Contains(err.Error(), "missing_scope") {
+		return nil, false, err
+	}
+	slog.Warn("the slack token has no groups:read scope, the private channels are not checked", "error", err)
+	unreachable, err = findSlackChannelsOutside(ctx, api, channels, []string{"public_channel"})
+	return unreachable, false, err
 }
 
 // slackChannelId matches a channel that the settings give by its ID: the list of the channels has only names to compare.
 var slackChannelId = regexp.MustCompile(`^[CG][A-Z0-9]{8,}$`)
 
-func findNonPublicSlackChannels(ctx context.Context, api *slack.Client, channels []string) ([]string, error) {
+// findSlackChannelsOutside returns the channels that Slack does not list among its channels of the types, sorted.
+func findSlackChannelsOutside(ctx context.Context, api *slack.Client, channels []string, types []string) ([]string, error) {
 	missing := map[string]bool{}
 	for _, channel := range channels {
 		name := strings.TrimPrefix(channel, "#")
@@ -84,7 +101,7 @@ func findNonPublicSlackChannels(ctx context.Context, api *slack.Client, channels
 			missing[name] = true
 		}
 	}
-	params := &slack.GetConversationsParameters{ExcludeArchived: true, Limit: 1000, Types: []string{"public_channel"}}
+	params := &slack.GetConversationsParameters{ExcludeArchived: true, Limit: 1000, Types: types}
 	for len(missing) > 0 {
 		page, cursor, err := api.GetConversationsContext(ctx, params)
 		if rateLimited, ok := errors.AsType[*slack.RateLimitedError](err); ok {

@@ -116,12 +116,12 @@ func collectSettings(config *alerts.Config, backendUrl string, client *http.Clie
 		reportEmptyGenerators(client, empty)
 	}
 	reportUnitTestsWithoutSubscriber(client, backendUrl, config, backend)
-	reportNonPublicSlackChannels(client, backendUrl, analysisSettings)
+	reportUnreachableSlackChannels(client, backendUrl, analysisSettings)
 	return analysisSettings
 }
 
-// reportNonPublicSlackChannels tells which channels of the settings the bot may fail to post to.
-func reportNonPublicSlackChannels(client *http.Client, backendUrl string, settings []detector.Settings) {
+// reportUnreachableSlackChannels tells which channels of the settings the bot cannot post to.
+func reportUnreachableSlackChannels(client *http.Client, backendUrl string, settings []detector.Settings) {
 	seen := map[string]bool{}
 	var channels []string
 	for _, s := range settings {
@@ -132,25 +132,38 @@ func reportNonPublicSlackChannels(client *http.Client, backendUrl string, settin
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	missing, err := detector.FindNonPublicSlackChannels(ctx, client, channels)
+	unreachable, privateKnown, err := detector.FindUnreachableSlackChannels(ctx, client, channels)
 	if err != nil {
 		slog.Error("failed to check the slack channels of the settings", "error", err)
 		return
 	}
-	slog.Info("slack channels checked", "channels", len(channels), "notPublic", missing)
-	sendStandingReport(client, backendUrl, nonPublicSlackChannelsReport, missing, func(previous []string) standingReport {
-		return standingReport{full: nonPublicSlackChannelsMessage(missing), changes: nonPublicSlackChannelsChanges(previous, missing)}
+	slog.Info("slack channels checked", "channels", len(channels), "unreachable", unreachable, "privateKnown", privateKnown)
+	sendStandingReport(client, backendUrl, unreachableSlackChannelsReport, unreachable, func(previous []string) standingReport {
+		return standingReport{
+			full:    unreachableSlackChannelsMessage(unreachable, privateKnown),
+			changes: unreachableSlackChannelsChanges(previous, unreachable, privateKnown),
+		}
 	})
 }
 
-// nonPublicSlackChannelsMessage is empty when every channel is public.
-func nonPublicSlackChannelsMessage(channels []string) string {
+// unreachableSlackChannelCause tells what is wrong with a reported channel. Without the private channels of the bot
+// a private channel is reported even when the bot is in it.
+func unreachableSlackChannelCause(privateKnown bool) string {
+	if privateKnown {
+		return "misspelled, archived, or private without the bot in it"
+	}
+	return "misspelled, archived or private; the bot cannot list its private channels without the `groups:read` scope, so a private channel with the bot in it is here too"
+}
+
+// unreachableSlackChannelsMessage is empty when the bot posts to every channel.
+func unreachableSlackChannelsMessage(channels []string, privateKnown bool) string {
 	if len(channels) == 0 {
 		return ""
 	}
-	return fmt.Sprintf(":warning: %d Slack channels of the alerts are not public channels of the workspace: `#%s`\n"+
-		"Such a channel is misspelled, archived or private. The bot posts to a private channel only when it is invited there, "+
-		"and it cannot check that, so a failed message is reported at the end of the run.", len(channels), strings.Join(channels, "`, `#"))
+	return fmt.Sprintf(":warning: The bot cannot post to %d Slack channels of the alerts: `#%s`\n"+
+		"Such a channel is %s. Fix the channel in ide-infrastructure-alerts or invite the bot to it. "+
+		"A message that Slack rejects is reported at the end of the run.",
+		len(channels), strings.Join(channels, "`, `#"), unreachableSlackChannelCause(privateKnown))
 }
 
 // reportSlackFailures tells which channels did not get their messages: nobody sees an alert that Slack rejected.

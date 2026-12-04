@@ -45,11 +45,14 @@ func TestUnitTestsWithoutSubscriberMessageLimitsOwners(t *testing.T) {
 	assert.Len(t, unitTestsWithoutSubscriberReplies(groups), maxReportedOwners)
 }
 
-func TestNonPublicSlackChannelsMessage(t *testing.T) {
+func TestUnreachableSlackChannelsMessage(t *testing.T) {
 	t.Parallel()
-	text := nonPublicSlackChannelsMessage([]string{"a-typo", "private-team"})
-
-	assert.True(t, strings.HasPrefix(text, ":warning: 2 Slack channels of the alerts are not public channels of the workspace: `#a-typo`, `#private-team`\n"), text)
+	assert.Equal(t, ":warning: The bot cannot post to 2 Slack channels of the alerts: `#a-typo`, `#private-team`\n"+
+		"Such a channel is misspelled, archived, or private without the bot in it. "+
+		"Fix the channel in ide-infrastructure-alerts or invite the bot to it. A message that Slack rejects is reported at the end of the run.",
+		unreachableSlackChannelsMessage([]string{"a-typo", "private-team"}, true))
+	assert.Contains(t, unreachableSlackChannelsMessage([]string{"private-team"}, false), "without the `groups:read` scope")
+	assert.Empty(t, unreachableSlackChannelsMessage(nil, true))
 }
 
 func TestSlackFailuresMessage(t *testing.T) {

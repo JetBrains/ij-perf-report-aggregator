@@ -44,7 +44,7 @@ func (r standingReport) messages(previousKnown bool, day time.Weekday) (string, 
 
 const (
 	unitTestsWithoutSubscriberReport = "unit-tests-without-subscriber"
-	nonPublicSlackChannelsReport     = "non-public-slack-channels"
+	unreachableSlackChannelsReport   = "unreachable-slack-channels"
 )
 
 // sendStandingReport sends what the report gives for the previous state and stores the current state for the next
@@ -183,20 +183,20 @@ func sortedByCount(counts map[string]int) []string {
 	})
 }
 
-// nonPublicSlackChannelsChanges tells which channels started and which stopped being reported since the previous
+// unreachableSlackChannelsChanges tells which channels started and which stopped being reported since the previous
 // run, empty when the channels are the same.
-func nonPublicSlackChannelsChanges(previous, current []string) string {
+func unreachableSlackChannelsChanges(previous, current []string, privateKnown bool) string {
 	added, removed := diffSorted(previous, current)
 	if len(added) == 0 && len(removed) == 0 {
 		return ""
 	}
 	var text strings.Builder
-	fmt.Fprintf(&text, ":information_source: The Slack channels of the alerts that are not public channels of the workspace changed: %d → %d.", len(previous), len(current))
+	fmt.Fprintf(&text, ":information_source: The Slack channels of the alerts that the bot cannot post to changed: %d → %d.", len(previous), len(current))
 	if len(added) > 0 {
-		fmt.Fprintf(&text, "\nNew, so misspelled, archived or private: `#%s`", strings.Join(added, "`, `#"))
+		fmt.Fprintf(&text, "\nNew: `#%s`\nSuch a channel is %s.", strings.Join(added, "`, `#"), unreachableSlackChannelCause(privateKnown))
 	}
 	if len(removed) > 0 {
-		fmt.Fprintf(&text, "\nNo longer there, because they are public now or left the settings: `#%s`", strings.Join(removed, "`, `#"))
+		fmt.Fprintf(&text, "\nNo longer there, because the bot can post to them now or they left the settings: `#%s`", strings.Join(removed, "`, `#"))
 	}
 	return text.String()
 }

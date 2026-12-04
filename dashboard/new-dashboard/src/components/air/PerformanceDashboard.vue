@@ -361,6 +361,8 @@ const acpAllProjects = acpAgents.map((agent) => agent.project)
 const acpStreamingProjects = acpAgents.filter((agent) => agent.label != "junie").map((agent) => agent.project)
 /** The adapters that declare `_session/batch_get`. */
 const acpBatchGetProjects = acpAgents.filter((agent) => agent.label != "junie").map((agent) => agent.project)
+// claude-acp and junie send no background request, so only codex-acp has a value other than 0.
+const acpBackgroundProjects = acpAgents.filter((agent) => agent.label == "codex-acp").map((agent) => agent.project)
 
 const acpMeasureLabels: Record<string, string> = {
   "live.agentMs": "first turn",
@@ -462,9 +464,9 @@ const acpGroups: { title: string; charts: AcpChart[] }[] = [
       {
         label: "Live turn: background requests of the adapter",
         description:
-          "The bytes of the requests that the adapter sends besides the steps of the turn, such as the prompt suggestion of codex-acp with the whole history of a session.",
+          "The bytes of the requests that codex-acp sends besides the steps of the turn, such as its prompt suggestion with the whole history of a session. It sends them once a session, so the second turn is usually 0. claude-acp and junie send no such request, so the chart leaves them out.",
         measure: ["live.backgroundBytes", "live.second.backgroundBytes"],
-        projects: acpAllProjects,
+        projects: acpBackgroundProjects,
       },
       {
         label: "Live turn: peak memory of the adapter",

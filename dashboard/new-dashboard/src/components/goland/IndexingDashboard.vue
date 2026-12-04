@@ -117,7 +117,8 @@ const indexingCharts: ChartDef[] = [
 const processingCharts: ChartDef[] = [
   { key: "processingTime", label: "Processing Time", measure: "processingTime#Go" },
   { key: "processingSpeed", label: "Processing Speed", measure: "processingSpeedAvg#Go" },
-  { key: "processingSpeedWorst", label: "Processing Speed (worst file)", measure: "processingSpeedWorst#Go" },
+  { key: "processingSpeedWorst", label: "Processing Speed (slowest run)", measure: "processingSpeedWorst#Go" },
+  { key: "processingSpeedMerged", label: "Processing Speed (all runs)", measure: "processingSpeedMerged#Go" },
 ]
 
 // Lexing/parsing metrics are keyed by Language.getID() ("go", lowercase); processing metrics above

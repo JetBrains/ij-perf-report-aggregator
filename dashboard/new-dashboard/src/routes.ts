@@ -54,6 +54,7 @@ enum ROUTE_PREFIX {
   Toolbox = "/toolbox",
   LSP = "/lsp",
   GoLSP = "/goLsp",
+  IdeCli = "/idecli",
   IJLight = "/ijLight",
   Air = "/air",
   IntelliJLspClient = IntelliJ + "/lspClient",
@@ -246,6 +247,9 @@ enum ROUTES {
   LSPBuildToolsImportDashboard = `${ROUTE_PREFIX.LSP}/buildToolsImport`,
   GoLSPTests = `${ROUTE_PREFIX.GoLSP}/${TEST_ROUTE}`,
   GoLSPDashboard = `${ROUTE_PREFIX.GoLSP}/${DASHBOARD_ROUTE}`,
+  IdeCliTests = `${ROUTE_PREFIX.IdeCli}/${TEST_ROUTE}`,
+  IdeCliHooks = `${ROUTE_PREFIX.IdeCli}/hooks`,
+  IdeCliDashboard = `${ROUTE_PREFIX.IdeCli}/${DASHBOARD_ROUTE}`,
   IJLightStartupDashboard = `${ROUTE_PREFIX.IJLight}/${STARTUP_ROUTE}`,
   IJLightPluginLoadDashboard = `${ROUTE_PREFIX.IJLight}/pluginLoad`,
   IJLightTypingLatencyDashboard = `${ROUTE_PREFIX.IJLight}/typingLatency`,
@@ -800,6 +804,18 @@ const GO_LSP: Product = {
   ],
 }
 
+const IDE_CLI: Product = {
+  url: ROUTE_PREFIX.IdeCli,
+  label: "IDE CLI",
+  children: [
+    {
+      url: ROUTE_PREFIX.IdeCli,
+      label: "",
+      tabs: [tab(ROUTES.IdeCliDashboard, "Java LSP"), tab(ROUTES.IdeCliHooks, "Hooks")],
+    },
+  ],
+}
+
 const IJ_LIGHT: Product = {
   url: ROUTE_PREFIX.IJLight,
   label: "IJ Light",
@@ -839,6 +855,7 @@ export const PRODUCTS = [
   GO_LSP,
   GOLAND,
   IDEA,
+  IDE_CLI,
   IJ_LIGHT,
   IJENT,
   JBR,
@@ -1247,6 +1264,25 @@ const goLspRoutes = [
   dashboard(ROUTES.GoLSPDashboard, () => import("./components/goLsp/GoLspDashboard.vue"), "Go LSP Dashboard"),
 ]
 
+const ideCliRoutes = [
+  {
+    path: ROUTES.IdeCliTests,
+    component: () => import("./components/common/PerformanceUnitTests.vue"),
+    props: {
+      dbName: "perfUnitTests",
+      table: "report",
+      initialMachine: MACHINES.AWS_LINUX,
+      withInstaller: false,
+      projectFilter: "idecli/%",
+      persistentId: "ideCliTests",
+      preselectAll: true,
+    },
+    meta: { pageTitle: "IDE CLI Tests" },
+  } satisfies TypedRouteRecord<PerformanceUnitTestsProps>,
+  dashboard(ROUTES.IdeCliDashboard, () => import("./components/idecli/IdeCliDashboard.vue"), "IDE CLI Java LSP", { initialMachine: MACHINES.AWS_LINUX }),
+  dashboard(ROUTES.IdeCliHooks, () => import("./components/idecli/IdeCliHooks.vue"), "IDE CLI Hooks", { initialMachine: MACHINES.AWS_LINUX }),
+]
+
 const ijLightRoutes = [
   startupDashboard(
     ROUTES.IJLightStartupDashboard,
@@ -1292,6 +1328,7 @@ export function getNewDashboardRoutes(): ParentRouteRecord[] {
         ...kotlinBuildToolsRoutes,
         ...lspRoutes,
         ...goLspRoutes,
+        ...ideCliRoutes,
         ...ijLightRoutes,
         ...airRoutes,
         {

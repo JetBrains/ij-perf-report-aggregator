@@ -184,11 +184,29 @@ export const metricsDescription: Map<string, string | MetricInfo> = new Map<stri
   ["parsingTime#*", metricInfo("Time the parser spent building PSI for files of this type.", "milliseconds")],
   [
     "processingSpeedWorst#*",
-    metricInfo("Worst-case indexing throughput for a file type (kB/s). Low values indicate pathological files.", "kilobytesPerSecond", undefined, "higher"),
+    metricInfo(
+      "Indexing throughput of the slowest indexing run for a file type (kB/s). A small first run mostly measures warm-up, so the value changes with how the files split into runs.",
+      "kilobytesPerSecond",
+      undefined,
+      "higher",
+    ),
   ],
   [
     "processingSpeedOfBaseLanguageWorst#*",
-    metricInfo("Worst-case indexing throughput mapped to the base language (kB/s). Low values indicate pathological files.", "kilobytesPerSecond", undefined, "higher"),
+    metricInfo(
+      "Indexing throughput of the slowest indexing run mapped to the base language (kB/s). A small first run mostly measures warm-up, so the value changes with how the files split into runs.",
+      "kilobytesPerSecond",
+      undefined,
+      "higher",
+    ),
+  ],
+  [
+    "processingSpeedMerged#*",
+    metricInfo("Indexing throughput for a file type over all indexing runs: total bytes per total processing time (kB/s).", "kilobytesPerSecond", undefined, "higher"),
+  ],
+  [
+    "processingSpeedOfBaseLanguageMerged#*",
+    metricInfo("Indexing throughput mapped to the base language over all indexing runs: total bytes per total processing time (kB/s).", "kilobytesPerSecond", undefined, "higher"),
   ],
   ["numberOfIndexedFiles#*", metricInfo("Number of files of this type that were indexed.", "counter", undefined, "stable")],
   ["indexingTimeWithoutPauses", metricInfo("Time to build indexes, excluding paused intervals.", "milliseconds")],

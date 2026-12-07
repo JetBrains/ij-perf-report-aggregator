@@ -43,6 +43,12 @@ func airOver(limitMs float64) detector.AnalysisSettings {
 	}
 }
 
+// airUiPerfRoot is the root of the projects of the ui-perf lane, which names the IDE that the lane measures. The lane runs
+// JetBrains Light, so the detector watches the series under air/light. The series of IntelliJ IDEA keep their history
+// under air, and the detector does not watch them, so a series that ends reports no missing data. A move of the lane
+// back to IDEA sets air here, as UI_PERF_SERIES_ROOT of flowAuthoredSuites.ts in the ultimate repository does.
+const airUiPerfRoot = "air/light"
+
 func GenerateAirSettings() []detector.PerformanceSettings {
 	type metric struct {
 		name     string
@@ -68,20 +74,20 @@ func GenerateAirSettings() []detector.PerformanceSettings {
 		{"scroll.%s.jump40.settledMs", airOver(200)},
 	}
 	metrics := map[string][]metric{
-		"air/many-agents": {
+		airUiPerfRoot + "/many-agents": {
 			{"manyAgents.heapLive.MiB", airHeap},
 			{"manyAgents.focusedContentLagP95Ms", airTime},
 			// The longest EDT wait of the run is about 50 ms on a usual night, so the limit is twice that: 6 frames.
 			{"manyAgents.edtMaxMs", airOver(100)},
 		},
-		"air/session-list": {
+		airUiPerfRoot + "/session-list": {
 			{"sessionList.heapLive.MiB", airHeap},
 			{"sessionList.refreshMedianMs", airTime},
 			{"sessionList.firstShowMs", airTime},
 		},
 	}
 	for _, size := range []string{"M", "XL", "XXL"} {
-		project := "air/long-session/" + size
+		project := airUiPerfRoot + "/long-session/" + size
 		for _, m := range longSession {
 			metrics[project] = append(metrics[project], metric{fmt.Sprintf(m.name, size), m.analysis})
 		}

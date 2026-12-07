@@ -9,6 +9,14 @@
   >
     <template #configurator>
       <SelectButton
+        v-model="selectedIde"
+        :options="ides"
+        option-label="short"
+        option-value="id"
+        :allow-empty="false"
+        aria-label="The IDE that the ui-perf charts show"
+      />
+      <SelectButton
         v-model="selectedSizes"
         :options="sizes"
         option-label="short"
@@ -67,7 +75,7 @@
           :label="chart.label"
           :description="chart.description"
           :measure="chart.measure"
-          :projects="[group.project]"
+          :projects="[`${selectedIde}/${group.series}`]"
           :legend-formatter="measureLegend"
         />
       </section>
@@ -105,6 +113,16 @@ interface AirGroup {
  */
 const historyStart = "2026-11-12"
 
+/**
+ * The IDE whose ui-perf series the charts show: the root of their projects. The lane measures JetBrains Light. The series
+ * of IntelliJ IDEA keep the history until the move. The choice stays for the next visit of this browser.
+ */
+const ides = [
+  { id: "air/light", short: "JetBrains Light" },
+  { id: "air", short: "IntelliJ IDEA" },
+]
+const selectedIde = useStorage<string>("air_dashboard_ide", ides[0].id)
+
 const sizes = [
   {
     id: "M",
@@ -133,7 +151,7 @@ const selectedSizes = useStorage<string[]>(
   sizes.map((size) => size.id)
 )
 const shownSizes = computed(() => sizes.filter((size) => selectedSizes.value.includes(size.id)))
-const longSessionProjects = computed(() => shownSizes.value.map((size) => `air/long-session/${size.id}`))
+const longSessionProjects = computed(() => shownSizes.value.map((size) => `${selectedIde.value}/long-session/${size.id}`))
 const longSessionAliases = computed(() => shownSizes.value.map((size) => size.label))
 
 /** One chart of a long session step with one line for each size. `%s` in [template] is the size of the metric name. */
@@ -295,10 +313,10 @@ function measureLegend(name: string): string {
   return measure == undefined ? name : measureLabels[measure]
 }
 
-const otherGroups: (AirGroup & { project: string })[] = [
+const otherGroups: (AirGroup & { series: string })[] = [
   {
     title: "Many agents: 10 sessions stream at once for 20 seconds",
-    project: "air/many-agents",
+    series: "many-agents",
     charts: [
       {
         label: "Ten agents stream at once: from a written chunk to the frame that shows it in the focused tab",
@@ -320,7 +338,7 @@ const otherGroups: (AirGroup & { project: string })[] = [
   },
   {
     title: "Session list: the Agent Sessions window with 2500 sessions",
-    project: "air/session-list",
+    series: "session-list",
     charts: [
       {
         label: "Session list of 2500 sessions: first show after a restart, and a refresh",

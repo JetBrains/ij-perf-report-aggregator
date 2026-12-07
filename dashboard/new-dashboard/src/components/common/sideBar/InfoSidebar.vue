@@ -421,7 +421,7 @@ const showYoutrackDialog = ref(false)
 const showStacktrace = ref(false)
 const showBisectDialog = ref(false)
 const showLlmAnalysisDialog = ref(false)
-const bisectSupported = dbTypeStore().dbType == DBType.INTELLIJ_DEV
+const bisectSupported = dbTypeStore().dbType == DBType.INTELLIJ_DEV || dbTypeStore().dbType == DBType.PERF_UNIT_TESTS
 const accidentToEdit: Ref<Accident | null> = ref(null)
 const shouldRunLlmAnalysis = ref(false)
 

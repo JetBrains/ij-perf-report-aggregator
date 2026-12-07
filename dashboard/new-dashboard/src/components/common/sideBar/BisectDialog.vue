@@ -244,7 +244,7 @@
   </Dialog>
 </template>
 <script setup lang="ts">
-import { getNavigateToTestUrl, InfoData } from "./InfoSidebar"
+import { DBType, getNavigateToTestUrl, InfoData } from "./InfoSidebar"
 import { getTeamcityBuildType } from "../../../util/artifacts"
 import { injectOrError } from "../../../shared/injectionKeys"
 import { serverConfiguratorKey } from "../../../shared/keys"
@@ -261,6 +261,7 @@ import { getFirstAndLastCommit } from "../../../util/changes"
 import { getPersistentLink } from "../../settings/CopyLink"
 import { TimeRangeConfigurator } from "../../../configurators/TimeRangeConfigurator"
 import { useRouter } from "vue-router"
+import { dbTypeStore } from "../../../shared/dbTypes"
 
 const { data, timerangeConfigurator } = defineProps<{
   data: InfoData
@@ -285,8 +286,7 @@ const buildType = computedAsync(
 const buildId = ref(data.buildId.toString())
 const userEmail = useUserStore().user?.email
 const requester = ref(userEmail)
-const methodName = data.description.value?.methodName ?? ""
-const fullClassName = ref(methodName.slice(0, Math.max(0, methodName.lastIndexOf("#"))))
+const fullClassName = ref(testClassName(data.description.value?.methodName ?? ""))
 // Pre-fill the target with a value centred between the before and after levels;
 // the user can still override it.
 const suggestedTarget = suggestTargetValue(data, direction.value)
@@ -299,6 +299,16 @@ const lastCommit = ref()
 const { firstCommit: first, lastCommit: last } = await getFirstAndLastCommit(serverConfigurator.db, data.installerId ?? data.buildId)
 firstCommit.value = first
 lastCommit.value = last
+
+// The FQN of the test class, for the test patterns of the bisect runs. perfintDev names a test
+// `pkg.Class#method`. perfUnitTests names it `pkg.Class.method`, with an optional ` - <benchmark>` suffix.
+function testClassName(methodName: string): string {
+  const hashIndex = methodName.lastIndexOf("#")
+  if (hashIndex != -1) return methodName.slice(0, hashIndex)
+  if (dbTypeStore().dbType != DBType.PERF_UNIT_TESTS) return ""
+  const method = methodName.split(" - ")[0]
+  return method.slice(0, Math.max(0, method.lastIndexOf(".")))
+}
 
 const router = useRouter()
 const bisectClient = new BisectClient(serverConfigurator)

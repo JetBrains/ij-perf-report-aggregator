@@ -17,7 +17,8 @@ const groups: ScenarioGroup[] = [
   { title: "Text", scenarios: ["TextNoAA", "TextLCD", "TextGray", "LargeTextNoAA"] },
   { title: "Images", scenarios: ["Image", "VolImage"] },
   { title: "Mixes", scenarios: ["TextWiredQuadMix", "VolImageFlatBoxMix", "VolImageTextNoAABat"] },
-  { title: "Shapes", scenarios: ["FlatBox", "ClipFlatOval", "FlatOval_XOR", "FlatQuadAA", "WiredBubbles", "WiredQuadAA"] },
+  { title: "Shapes", scenarios: ["FlatBox", "FlatBox_Src", "ClipFlatOval", "FlatOval_XOR", "FlatQuadAA", "WiredBubbles", "WiredQuadAA"] },
+  { title: "Translucent target", scenarios: ["TextLCD_Translucent", "Image_Translucent", "VolImage_Translucent", "FlatBox_Src_Translucent"] },
   { title: "Gradients", scenarios: ["LinGrad3RotatedOval", "RadGrad3RotatedOvalAA"] },
 ]
 
@@ -43,7 +44,9 @@ const statistics: Statistic[] = [
 
 const description =
   "Frame times in ms, lower is better. Onscreen: drawn into the window, each frame timed until the Robot sees it on the screen; " +
-  "Volatile: drawn into a VolatileImage (the accelerated pipeline, no vsync); Buffer: drawn into a BufferedImage (software loops). " +
+  "Volatile: drawn into a VolatileImage (the accelerated pipeline, no vsync); Buffer: drawn into a BufferedImage (software loops, " +
+  "measured only on the platform's default pipeline). The target is opaque, like Swing's back buffer; the _Translucent scenarios " +
+  "draw into a translucent one, onscreen a non-opaque window. " +
   "Median, p90 and p99: each repeat's percentile of its frames, the median over the repeats. Max: the slowest frame of all repeats. " +
   "Mean ± SD: the mean and the standard deviation of all frames of all repeats."
 </script>

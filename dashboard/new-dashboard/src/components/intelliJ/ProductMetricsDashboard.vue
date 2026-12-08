@@ -149,11 +149,7 @@ const chartsDeclaration: ChartDefinition[] = [
   {
     labels: ["Maven Import"],
     measures: ["maven.import.stats.sync.project.task"],
-    projects: [
-      "project-import-maven-1000-modules/fastInstaller",
-      "project-reimport-maven-quarkus/fastInstaller",
-      "project-import-maven-flink/fastInstaller",
-    ],
+    projects: ["project-import-maven-1000-modules/fastInstaller", "project-reimport-maven-quarkus/fastInstaller", "project-import-maven-flink/fastInstaller"],
   },
 ]
 

@@ -151,7 +151,6 @@ const chartsDeclaration: ChartDefinition[] = [
     measures: ["maven.import.stats.sync.project.task"],
     projects: [
       "project-import-maven-1000-modules/fastInstaller",
-      "project-import-maven-javaee8/fastInstaller",
       "project-reimport-maven-quarkus/fastInstaller",
       "project-import-maven-flink/fastInstaller",
     ],

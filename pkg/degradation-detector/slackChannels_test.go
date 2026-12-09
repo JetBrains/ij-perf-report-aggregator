@@ -101,12 +101,12 @@ func TestSlackFailures(t *testing.T) {
 	var failures slackFailureLog
 	assert.Empty(t, failures.list())
 
-	failures.record("rust", errors.New("not_in_channel"))
-	failures.record("java", errors.New("rate_limited"))
-	failures.record("java", errors.New("channel_not_found"))
+	failures.record("rust", errors.New("not_in_channel"), false)
+	failures.record("java", errors.New("rate_limited"), false)
+	failures.record("java", errors.New("channel_not_found"), true)
 
 	assert.Equal(t, []SlackFailure{
-		{Channel: "java", Count: 2, Error: "channel_not_found"},
+		{Channel: "java", Count: 2, Redirected: 1, Error: "channel_not_found"},
 		{Channel: "rust", Count: 1, Error: "not_in_channel"},
 	}, failures.list())
 }

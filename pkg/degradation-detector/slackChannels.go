@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/slack-go/slack"
@@ -19,6 +20,8 @@ import (
 type SlackFailure struct {
 	Channel string
 	Count   int
+	// Redirected is how many of the messages went to the fallback channel instead; the rest are lost.
+	Redirected int
 	// Error is the error of the last failed message.
 	Error string
 }
@@ -31,7 +34,23 @@ type slackFailureLog struct {
 
 var slackFailures slackFailureLog
 
-func (l *slackFailureLog) record(channel string, err error) {
+// slackFallbackChannel is the channel without the leading #, empty when a rejected message is dropped.
+var slackFallbackChannel atomic.Pointer[string]
+
+// SetSlackFallbackChannel sets the channel that gets a message when Slack rejects the channel of the message.
+func SetSlackFallbackChannel(channel string) {
+	channel = strings.TrimPrefix(channel, "#")
+	slackFallbackChannel.Store(&channel)
+}
+
+func slackFallback() string {
+	if channel := slackFallbackChannel.Load(); channel != nil {
+		return *channel
+	}
+	return ""
+}
+
+func (l *slackFailureLog) record(channel string, err error, redirected bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.byChannel == nil {
@@ -43,6 +62,9 @@ func (l *slackFailureLog) record(channel string, err error) {
 		l.byChannel[channel] = failure
 	}
 	failure.Count++
+	if redirected {
+		failure.Redirected++
+	}
 	failure.Error = err.Error()
 }
 
@@ -57,7 +79,8 @@ func (l *slackFailureLog) list() []SlackFailure {
 	return result
 }
 
-// SlackFailures returns the channels that did not get a message of this run, sorted by name.
+// SlackFailures returns the channels that did not get a message of this run, sorted by name. Such a message went to
+// the fallback channel or is lost.
 func SlackFailures() []SlackFailure {
 	return slackFailures.list()
 }

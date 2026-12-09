@@ -49,7 +49,8 @@ func TestUnreachableSlackChannelsMessage(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, ":warning: The bot cannot post to 2 Slack channels of the alerts: `#a-typo`, `#private-team`\n"+
 		"Such a channel is misspelled, archived, or private without the bot in it. "+
-		"Fix the channel in ide-infrastructure-alerts or invite the bot to it. A message that Slack rejects is reported at the end of the run.",
+		"Fix the channel in ide-infrastructure-alerts or invite the bot to it. "+
+		"A message that Slack rejects for such a channel goes to the fallback channel and is reported at the end of the run.",
 		unreachableSlackChannelsMessage([]string{"a-typo", "private-team"}, true))
 	assert.Contains(t, unreachableSlackChannelsMessage([]string{"private-team"}, false), "without the `groups:read` scope")
 	assert.Empty(t, unreachableSlackChannelsMessage(nil, true))
@@ -57,15 +58,29 @@ func TestUnreachableSlackChannelsMessage(t *testing.T) {
 
 func TestSlackFailuresMessage(t *testing.T) {
 	t.Parallel()
-	text := slackFailuresMessage([]detector.SlackFailure{
-		{Channel: "java", Count: 2, Error: "channel_not_found"},
-		{Channel: "rust", Count: 1, Error: "not_in_channel"},
-	})
+	hint := "\nFor `channel_not_found` or `not_in_channel`, fix the channel in ide-infrastructure-alerts or invite the bot to the channel."
 
-	assert.Equal(t, ":rotating_light: degradation-analyzer failed to send 3 Slack messages, so these alerts are lost:\n"+
+	assert.Equal(t, ":rotating_light: degradation-analyzer failed to send 3 Slack messages to their channels: "+
+		"they went to the fallback channel #fallback instead.\n"+
 		"• `#java`: 2, the last error is `channel_not_found`\n"+
-		"• `#rust`: 1, the last error is `not_in_channel`\n"+
-		"For `channel_not_found` or `not_in_channel`, fix the channel in ide-infrastructure-alerts or invite the bot to the channel.", text)
+		"• `#rust`: 1, the last error is `not_in_channel`"+hint,
+		slackFailuresMessage([]detector.SlackFailure{
+			{Channel: "java", Count: 2, Redirected: 2, Error: "channel_not_found"},
+			{Channel: "rust", Count: 1, Redirected: 1, Error: "not_in_channel"},
+		}, "#fallback"))
+
+	assert.Equal(t, ":rotating_light: degradation-analyzer failed to send 4 Slack messages to their channels: "+
+		"2 went to the fallback channel #fallback instead, and 2 are lost.\n"+
+		"• `#java`: 3, the last error is `channel_not_found`, 1 lost\n"+
+		"• `#rust`: 1, the last error is `invalid_auth`, 1 lost"+hint,
+		slackFailuresMessage([]detector.SlackFailure{
+			{Channel: "java", Count: 3, Redirected: 2, Error: "channel_not_found"},
+			{Channel: "rust", Count: 1, Error: "invalid_auth"},
+		}, "#fallback"))
+
+	assert.Equal(t, ":rotating_light: degradation-analyzer failed to send 1 Slack messages to their channels: these alerts are lost.\n"+
+		"• `#java`: 1, the last error is `channel_not_found`"+hint,
+		slackFailuresMessage([]detector.SlackFailure{{Channel: "java", Count: 1, Error: "channel_not_found"}}, ""))
 }
 
 func TestUnitTestsWithoutSubscriberReplies(t *testing.T) {

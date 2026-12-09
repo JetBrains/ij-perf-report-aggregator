@@ -161,11 +161,44 @@ func SendSlackThread(ctx context.Context, client *http.Client, slackMessage Slac
 	if slackToken == "" {
 		return errors.New("SLACK_TOKEN is not set")
 	}
-	err := sendSlackThread(ctx, slack.New(slackToken, slack.OptionHTTPClient(client)), slackMessage, replies)
-	if err != nil {
-		slackFailures.record(slackMessage.Channel, err)
+	return deliverSlackThread(ctx, slack.New(slackToken, slack.OptionHTTPClient(client)), slackMessage, replies, slackFallback(), &slackFailures)
+}
+
+// deliverSlackThread sends the message to the fallback channel when Slack does not know the channel of the message
+// or the bot cannot post to it, so that the alert is not lost. It returns an error when nobody got the message.
+func deliverSlackThread(ctx context.Context, api *slack.Client, slackMessage SlackMessage, replies []string, fallback string, failures *slackFailureLog) error {
+	err := sendSlackThread(ctx, api, slackMessage, replies)
+	if err == nil {
+		return nil
 	}
-	return err
+	channel := strings.TrimPrefix(slackMessage.Channel, "#")
+	if fallback == "" || fallback == channel || !isSlackChannelError(err) {
+		failures.record(channel, err, false)
+		return err
+	}
+	redirected := SlackMessage{
+		Channel: fallback,
+		Text: fmt.Sprintf(":warning: This message is for `#%s`, but Slack rejected it with `%s`. "+
+			"Fix the channel in ide-infrastructure-alerts or invite the bot to it.\n%s", channel, err.Error(), slackMessage.Text),
+	}
+	if fallbackErr := sendSlackThread(ctx, api, redirected, replies); fallbackErr != nil {
+		failures.record(channel, err, false)
+		return fmt.Errorf("%w, and the fallback channel %s: %w", err, fallback, fallbackErr)
+	}
+	slog.Warn("slack rejected the channel, the message was sent to the fallback channel", "channel", channel, "fallback", fallback, "error", err)
+	failures.record(channel, err, true)
+	return nil
+}
+
+// isSlackChannelError reports whether Slack rejected the channel and not the message, so another channel can take it.
+// An error of a reply is not such an error: the channel already has the message.
+func isSlackChannelError(err error) bool {
+	switch err.Error() {
+	case "channel_not_found", "not_in_channel", "is_archived":
+		return true
+	default:
+		return false
+	}
 }
 
 func sendSlackThread(ctx context.Context, api *slack.Client, slackMessage SlackMessage, replies []string) error {

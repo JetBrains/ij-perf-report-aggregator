@@ -22,7 +22,10 @@ func main() {
 	backendUrl := getBackendUrl()
 	client := createHttpClient()
 	slog.Info("started")
-	analysisSettings := collectSettings(loadAlertsConfig(client), backendUrl, client)
+	config := loadAlertsConfig(client)
+	fallback := setting.FallbackChannel(config)
+	detector.SetSlackFallbackChannel(fallback)
+	analysisSettings := collectSettings(config, backendUrl, client)
 	metrics := detector.FetchMetricsFromClickhouse(analysisSettings, client, backendUrl)
 	metricsForDegradation := make(chan detector.QueryResultWithSettings, 5)
 	metricsForMissingMetrics := make(chan detector.QueryResultWithSettings, 5)
@@ -52,7 +55,7 @@ func main() {
 	})
 
 	wg.Wait()
-	reportSlackFailures(client, detector.SlackFailures())
+	reportSlackFailures(client, detector.SlackFailures(), fallback)
 	slog.Info("finished")
 }
 
@@ -162,27 +165,40 @@ func unreachableSlackChannelsMessage(channels []string, privateKnown bool) strin
 	}
 	return fmt.Sprintf(":warning: The bot cannot post to %d Slack channels of the alerts: `#%s`\n"+
 		"Such a channel is %s. Fix the channel in ide-infrastructure-alerts or invite the bot to it. "+
-		"A message that Slack rejects is reported at the end of the run.",
+		"A message that Slack rejects for such a channel goes to the fallback channel and is reported at the end of the run.",
 		len(channels), strings.Join(channels, "`, `#"), unreachableSlackChannelCause(privateKnown))
 }
 
-// reportSlackFailures tells which channels did not get their messages: nobody sees an alert that Slack rejected.
-func reportSlackFailures(client *http.Client, failures []detector.SlackFailure) {
+// reportSlackFailures tells which channels did not get their messages: the owner does not see an alert that went
+// to the fallback channel, and nobody sees a lost one.
+func reportSlackFailures(client *http.Client, failures []detector.SlackFailure, fallback string) {
 	if len(failures) == 0 {
 		return
 	}
-	reportHealth(client, slackFailuresMessage(failures))
+	reportHealth(client, slackFailuresMessage(failures, fallback))
 }
 
-func slackFailuresMessage(failures []detector.SlackFailure) string {
-	total := 0
+func slackFailuresMessage(failures []detector.SlackFailure, fallback string) string {
+	total, lost := 0, 0
 	for _, failure := range failures {
 		total += failure.Count
+		lost += failure.Count - failure.Redirected
 	}
 	var text strings.Builder
-	fmt.Fprintf(&text, ":rotating_light: degradation-analyzer failed to send %d Slack messages, so these alerts are lost:", total)
+	fmt.Fprintf(&text, ":rotating_light: degradation-analyzer failed to send %d Slack messages to their channels: ", total)
+	switch {
+	case lost == 0:
+		fmt.Fprintf(&text, "they went to the fallback channel %s instead.", fallback)
+	case lost == total:
+		text.WriteString("these alerts are lost.")
+	default:
+		fmt.Fprintf(&text, "%d went to the fallback channel %s instead, and %d are lost.", total-lost, fallback, lost)
+	}
 	for _, failure := range failures {
 		fmt.Fprintf(&text, "\n• `#%s`: %d, the last error is `%s`", failure.Channel, failure.Count, failure.Error)
+		if failureLost := failure.Count - failure.Redirected; failureLost > 0 && lost != total {
+			fmt.Fprintf(&text, ", %d lost", failureLost)
+		}
 	}
 	text.WriteString("\nFor `channel_not_found` or `not_in_channel`, fix the channel in ide-infrastructure-alerts or invite the bot to the channel.")
 	return text.String()

@@ -123,6 +123,12 @@ type UnitTestsWithoutSubscriber struct {
 	Tests []string
 }
 
+// FallbackChannel returns the only fallback channel of the config, the one of unit-test-degradation. It also gets
+// a message of any notification that Slack rejected for its own channel.
+func FallbackChannel(config *alerts.Config) string {
+	return config.Notifications[unitTestDegradation].Fallback
+}
+
 // FindUnitTestsWithoutSubscriber returns the analyzed unit tests that no subscriber of unit-test-degradation selects
 // by name or by owner, and the fallback channel that gets their messages. The owners with the most tests are first.
 func FindUnitTestsWithoutSubscriber(config *alerts.Config, backend Backend) ([]UnitTestsWithoutSubscriber, string, error) {

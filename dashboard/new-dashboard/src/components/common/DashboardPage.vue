@@ -98,7 +98,7 @@ interface PerformanceDashboardProps {
   charts?: Chart[] | null
   isBuildNumberExists?: boolean
   releaseConfigurator?: ReleaseType
-  branch?: string | null
+  branch?: string | string[] | null
   initialMode?: string[]
   withMode?: boolean
   /** The first day, `YYYY-MM-DD`, whose points the charts show. A dashboard whose tests changed their method sets it. */

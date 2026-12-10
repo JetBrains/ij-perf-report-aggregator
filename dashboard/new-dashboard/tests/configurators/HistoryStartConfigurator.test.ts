@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it } from "vitest"
 import { PersistentStateManager } from "../../src/components/common/PersistentStateManager"
-import { DataQuery, DataQueryExecutorConfiguration } from "../../src/components/common/dataQuery"
+import { DataQuery, DataQueryConfigurator, DataQueryExecutorConfiguration } from "../../src/components/common/dataQuery"
 import { HistoryStartConfigurator } from "../../src/configurators/HistoryStartConfigurator"
-import { TimeRangeConfigurator } from "../../src/configurators/TimeRangeConfigurator"
+import { ChartTimeRangeConfigurator, TimeRangeConfigurator } from "../../src/configurators/TimeRangeConfigurator"
+import { chartConfiguratorsOf } from "../../src/configurators/chartHistoryStart"
 import { withSetup } from "../withSetup"
 
 function daysAgo(days: number): string {
@@ -74,5 +75,32 @@ describe("History start", () => {
     new HistoryStartConfigurator("2026-11-12").configureQuery(query, configuration)
     expect(query.filters).toContainEqual({ f: "generated_time", q: ">= toDateTime('2026-11-12 00:00:00')" })
     expect(configuration.getChartConfigurators()).toHaveLength(0)
+  })
+
+  it("starts the axis of a chart at its own later history start", async () => {
+    const dashboardStart = daysAgo(30)
+    const chartStart = daysAgo(3)
+    const timeRange = timeRangeWithHistoryStart(dashboardStart)
+    const options = await new ChartTimeRangeConfigurator(timeRange, chartStart).configureChart([], new DataQueryExecutorConfiguration())
+    expect((options["xAxis"] as { min: Date }).min).toStrictEqual(new Date(`${chartStart}T00:00:00`))
+  })
+
+  it("replaces the history start of the dashboard for a chart with its own", () => {
+    const timeRange = timeRangeWithHistoryStart("2026-11-12")
+    const dashboard = [timeRange, new HistoryStartConfigurator("2026-11-12")]
+    const query = new DataQuery()
+    const configuration = new DataQueryExecutorConfiguration()
+    for (const configurator of chartConfiguratorsOf(dashboard, "2026-12-08")) {
+      ;(configurator as DataQueryConfigurator).configureQuery(query, configuration)
+    }
+    expect(query.filters).toContainEqual({ f: "generated_time", q: ">= toDateTime('2026-12-08 00:00:00')" })
+    expect(query.filters).not.toContainEqual({ f: "generated_time", q: ">= toDateTime('2026-11-12 00:00:00')" })
+    expect(configuration.getChartConfigurators()).toHaveLength(1)
+    expect(configuration.getChartConfigurators()[0]).toBeInstanceOf(ChartTimeRangeConfigurator)
+  })
+
+  it("keeps the configurators of the dashboard for a chart without a history start", () => {
+    const dashboard = [timeRangeWithHistoryStart("2026-11-12"), new HistoryStartConfigurator("2026-11-12")]
+    expect(chartConfiguratorsOf(dashboard, null)).toStrictEqual(dashboard)
   })
 })

@@ -49,6 +49,15 @@ func airOver(limitMs float64) detector.AnalysisSettings {
 // back to IDEA sets air here, as UI_PERF_SERIES_ROOT of flowAuthoredSuites.ts in the ultimate repository does.
 const airUiPerfRoot = "air/light"
 
+// airRacingOpenMetric is the open metric that has two values on JetBrains Light. In about one pass of three, the session
+// shows no snapshot of its last entries, and the cover waits for all rows (IJAI-7996): about 4 s, not 1.6 s. So a night
+// whose passes are mostly slow is a step that no change caused. The metric alerts only over airRacingOpenLimitMs, above
+// the slow value. M and XXL open through the same code with no race, so their steps still show a regression of the open.
+// When IJAI-7996 is fixed, this metric takes airTime again.
+const airRacingOpenMetric = "open.XL.coverRemovedMs"
+
+const airRacingOpenLimitMs = 5000
+
 func GenerateAirSettings() []detector.PerformanceSettings {
 	type metric struct {
 		name     string
@@ -89,7 +98,12 @@ func GenerateAirSettings() []detector.PerformanceSettings {
 	for _, size := range []string{"M", "XL", "XXL"} {
 		project := airUiPerfRoot + "/long-session/" + size
 		for _, m := range longSession {
-			metrics[project] = append(metrics[project], metric{fmt.Sprintf(m.name, size), m.analysis})
+			name := fmt.Sprintf(m.name, size)
+			analysis := m.analysis
+			if name == airRacingOpenMetric {
+				analysis = airOver(airRacingOpenLimitMs)
+			}
+			metrics[project] = append(metrics[project], metric{name, analysis})
 		}
 	}
 

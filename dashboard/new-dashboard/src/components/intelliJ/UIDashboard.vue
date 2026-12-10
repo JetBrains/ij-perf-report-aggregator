@@ -51,9 +51,14 @@ const chartsDeclaration: ChartDefinition[] = [
     projects: ["intellij_commit/scrollEditor/java_file_ContentManagerImpl"],
   },
   {
-    labels: ["Project View"],
+    labels: ["Project View Init"],
     measures: [["projectViewInit", "projectViewInit#cachedNodesLoaded"]],
     projects: ["intellij_commit/projectView"],
+  },
+  {
+    labels: ["Project View Expand Dir"],
+    measures: [["expandProjectViewDirectory"]],
+    projects: ["intellij_commit/projectViewDirectory"],
   },
   {
     labels: ["Find in Files"],

@@ -49,6 +49,7 @@ interface Props {
   /**
    * The first day, `YYYY-MM-DD`, of the points of this chart, when its series begin after the history start of the
    * dashboard. It replaces the history start of the dashboard for this chart: the filter and the start of the x axis.
+   * The chart reads it once, so a parent that changes it builds the chart again, for example through its key.
    */
   historyStart?: string | null
 }

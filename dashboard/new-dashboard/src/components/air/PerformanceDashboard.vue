@@ -34,7 +34,7 @@
       <section>
         <GroupProjectsChart
           v-for="chart in group.charts"
-          :key="chart.label"
+          :key="`${selectedIde}-${chart.label}`"
           :label="chart.label"
           :description="chart.description"
           :measure="chart.measure"
@@ -72,7 +72,7 @@
       <section>
         <GroupProjectsChart
           v-for="chart in group.charts"
-          :key="chart.label"
+          :key="`${selectedIde}-${chart.label}`"
           :label="chart.label"
           :description="chart.description"
           :measure="chart.measure"
@@ -120,8 +120,9 @@ const historyStart = "2026-11-12"
  * of IntelliJ IDEA keep the history until the move. The choice stays for the next visit of this browser.
  *
  * [historyStart] is the first day of the ui-perf series of the IDE. The series of JetBrains Light begin on 2026-12-08, so
- * their charts do not show the empty weeks before. The ACP charts do not depend on the IDE and keep the history start of
- * the page.
+ * their charts do not show the empty weeks before. A chart reads its history start once, so the key of each ui-perf chart
+ * names the IDE, and a change of the IDE builds the chart again. The ACP charts do not depend on the IDE and keep the
+ * history start of the page.
  */
 const ides = [
   { id: "air/light", short: "JetBrains Light", historyStart: "2026-12-08" },

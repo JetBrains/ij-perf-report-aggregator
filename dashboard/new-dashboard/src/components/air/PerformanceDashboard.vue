@@ -1,5 +1,6 @@
 <template>
   <DashboardPage
+    :key="selectedIde"
     db-name="perfintDev"
     table="air"
     persistent-id="air_dashboard"
@@ -108,20 +109,19 @@ interface AirGroup {
  * so their history and their degradation alerts stay. The legend names each size by what it is.
  */
 /**
- * The first day of the points that the charts show. The tests changed how they measure on that day, and the earlier
- * points are not comparable.
- */
-const historyStart = "2026-11-12"
-
-/**
  * The IDE whose ui-perf series the charts show: the root of their projects. The lane measures JetBrains Light. The series
  * of IntelliJ IDEA keep the history until the move. The choice stays for the next visit of this browser.
+ *
+ * [historyStart] is the first day of the points that the charts show. The tests of IntelliJ IDEA changed how they measure
+ * on 2026-11-12, and the earlier points are not comparable. The series of JetBrains Light begin on 2026-12-08. The page
+ * reads the history start once, so a change of the IDE builds the page again.
  */
 const ides = [
-  { id: "air/light", short: "JetBrains Light" },
-  { id: "air", short: "IntelliJ IDEA" },
+  { id: "air/light", short: "JetBrains Light", historyStart: "2026-12-08" },
+  { id: "air", short: "IntelliJ IDEA", historyStart: "2026-11-12" },
 ]
 const selectedIde = useStorage<string>("air_dashboard_ide", ides[0].id)
+const historyStart = computed(() => (ides.find((ide) => ide.id === selectedIde.value) ?? ides[0]).historyStart)
 
 const sizes = [
   {

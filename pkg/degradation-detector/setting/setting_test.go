@@ -17,6 +17,11 @@ func TestAirSetting(t *testing.T) {
 			assert.Equal(t, airOverWindow, analysis.ThresholdWindow, "%s compares the median of a few nights", s.Metric)
 			assert.True(t, analysis.ThresholdOnCrossing, "%s reports the crossing only", s.Metric)
 		}
+		if s.Metric == airRacingOpenMetric {
+			assert.Equal(t, detector.ThresholdAnalysis, analysis.AnalysisKind, "%s alerts only over its limit (IJAI-7996)", s.Metric)
+			assert.InDelta(t, airRacingOpenLimitMs, analysis.ThresholdValue, 0, s.Metric)
+			continue
+		}
 		if strings.Contains(s.Metric, "streamEndToSettledMs") || strings.HasPrefix(s.Metric, "open.") {
 			assert.Equal(t, detector.StepAnalysis, analysis.AnalysisKind, "%s reports a step on its first night", s.Metric)
 		}

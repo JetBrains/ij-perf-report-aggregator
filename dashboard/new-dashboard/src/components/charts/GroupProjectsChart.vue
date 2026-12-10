@@ -27,6 +27,7 @@ import { ValueUnit } from "../common/chart"
 import { BetterDirection, ChangeCriteria } from "../../shared/changeDetector/algorithm"
 import LineChart from "./LineChart.vue"
 import { MachineConfigurator } from "../../configurators/MachineConfigurator"
+import { chartConfiguratorsOf } from "../../configurators/chartHistoryStart"
 import { CompareSectionConfig, RenderMode } from "./compareMode"
 import { YAxisScale } from "./yAxisScale"
 
@@ -45,6 +46,12 @@ interface Props {
   stackedMeasures?: string[]
   /** When a detected change point counts as a change; LineChart's default unless set. */
   changeCriteria?: ChangeCriteria
+  /**
+   * The first day, `YYYY-MM-DD`, of the points of this chart, when its series begin after the history start of the
+   * dashboard. It replaces the history start of the dashboard for this chart: the filter and the start of the x axis.
+   * The chart reads it once, so a parent that changes it builds the chart again, for example through its key.
+   */
+  historyStart?: string | null
 }
 
 const {
@@ -61,12 +68,13 @@ const {
   yAxisScale = "linear",
   stackedMeasures = [],
   changeCriteria,
+  historyStart = null,
 } = defineProps<Props>()
 
 const serverConfigurator = injectOrError(serverConfiguratorKey)
 const dashboardConfigurators = injectOrError(dashboardConfiguratorsKey)
 const scenarioConfigurator = dimensionConfigurator("project", serverConfigurator, null, true)
-const configurators = [...dashboardConfigurators, scenarioConfigurator, serverConfigurator]
+const configurators = [...chartConfiguratorsOf(dashboardConfigurators, historyStart), scenarioConfigurator, serverConfigurator]
 
 if (machines != null) {
   const machineConfigurator = new MachineConfigurator(serverConfigurator, undefined, [], true, machines)

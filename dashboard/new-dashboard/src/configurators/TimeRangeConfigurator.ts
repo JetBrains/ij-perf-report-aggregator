@@ -62,20 +62,17 @@ export class TimeRangeConfigurator implements DataQueryConfigurator, FilterConfi
   }
 
   configureChart(_data: (string | number)[][][], _configuration: DataQueryExecutorConfiguration): Promise<ECBasicOption> {
-    const timeRange = this.value.value
-    if (this.customRange.value == "") {
-      return Promise.resolve({ xAxis: { min: this.notBeforeHistoryStart(getStartTime(timeRange)), max: getEndTime(timeRange) } })
-    }
-    const between = this.customRange.value.split(":")
-    return Promise.resolve({ xAxis: { min: this.notBeforeHistoryStart(between[0]), max: between[1] } })
+    return Promise.resolve(this.xAxisOption(this.historyStart))
   }
 
-  private notBeforeHistoryStart(start: Date | string | null): Date | string | null {
-    if (this.historyStart == null) {
-      return start
+  /** The x axis of the time range. It starts on [historyStart] when the time range starts earlier. */
+  xAxisOption(historyStart: string | null): ECBasicOption {
+    const timeRange = this.value.value
+    if (this.customRange.value == "") {
+      return { xAxis: { min: notBefore(historyStart, getStartTime(timeRange)), max: getEndTime(timeRange) } }
     }
-    const historyStart = new Date(`${this.historyStart}T00:00:00`)
-    return start == null || new Date(start).getTime() < historyStart.getTime() ? historyStart : start
+    const between = this.customRange.value.split(":")
+    return { xAxis: { min: notBefore(historyStart, between[0]), max: between[1] } }
   }
 
   configureQuery(query: DataQuery, configuration: DataQueryExecutorConfiguration | null): boolean {
@@ -102,6 +99,42 @@ export class TimeRangeConfigurator implements DataQueryConfigurator, FilterConfi
     const date = new Date(Date.UTC(year, month - 1, day))
     return date.getFullYear().toString() + "-" + (date.getMonth() + 1).toString().padStart(2, "0") + "-" + date.getDate().toString().padStart(2, "0")
   }
+}
+
+/**
+ * The time range of a dashboard for one chart whose points begin on a later [historyStart] than the dashboard, see
+ * `GroupProjectsChart.historyStart`. It filters as the time range does, and its x axis starts on [historyStart].
+ */
+export class ChartTimeRangeConfigurator implements DataQueryConfigurator, FilterConfigurator, ChartConfigurator {
+  constructor(
+    private readonly timeRange: TimeRangeConfigurator,
+    private readonly historyStart: string
+  ) {}
+
+  createObservable(): Observable<readonly [TimeRange, string]> {
+    return this.timeRange.createObservable()
+  }
+
+  configureFilter(query: DataQuery): boolean {
+    return this.timeRange.configureFilter(query)
+  }
+
+  configureQuery(query: DataQuery, configuration: DataQueryExecutorConfiguration | null): boolean {
+    configuration?.addChartConfigurator(this)
+    return this.timeRange.configureQuery(query, null)
+  }
+
+  configureChart(_data: (string | number)[][][], _configuration: DataQueryExecutorConfiguration): Promise<ECBasicOption> {
+    return Promise.resolve(this.timeRange.xAxisOption(this.historyStart))
+  }
+}
+
+function notBefore(historyStart: string | null, start: Date | string | null): Date | string | null {
+  if (historyStart == null) {
+    return start
+  }
+  const historyStartDate = new Date(`${historyStart}T00:00:00`)
+  return start == null || new Date(start).getTime() < historyStartDate.getTime() ? historyStartDate : start
 }
 
 const formatDate = (date: Date) => `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`

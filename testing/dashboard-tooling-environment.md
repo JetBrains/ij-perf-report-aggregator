@@ -1,0 +1,1 @@
+- The ij-perf-report-aggregator dev environment requires pnpm to be installed separately, since pnpm is not preinstalled there; running `pnpm install --frozen-lockfile` or `pnpm vitest run` without it is not possible. [source: claude:b439daea-7be3-472c-ae95-35ec80bf3b3a] [added: 2026-12-10]

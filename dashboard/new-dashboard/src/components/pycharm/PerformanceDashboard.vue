@@ -4,7 +4,7 @@
     db-name="perfintDev"
     table="pycharm"
     persistent-id="pycharm_dashboard"
-    initial-machine="linux-blade-hetzner"
+    initial-machine="Linux EC2 C6id.8xlarge (32 vCPU Xeon, 64 GB)"
     :with-installer="false"
   >
     <section class="flex gap-6">
@@ -28,7 +28,12 @@
       <GroupProjectsChart
         label="Completion"
         :measure="['fus_time_to_show_90p']"
-        :projects="['edx-platform (Django)/completion/model', 'edx-platform (Django)/completion/view']"
+        :projects="[
+          'edx-platform (Django)/completion/testCompletionInModel/pycharm',
+          'edx-platform (Django)/completion/testCompletionInSettings/pycharm',
+          'edx-platform (Django)/completion/model',
+          'edx-platform (Django)/completion/view',
+        ]"
       />
     </section>
     <section>
@@ -49,7 +54,7 @@
       <GroupProjectsChart
         label="Number Of Indexed Files"
         measure="numberOfIndexedFiles"
-        :projects="['django/indexing', 'empty/indexing', 'flask/indexing', 'keras/indexing', 'mypy/indexing', 'notebooks-case-indexing/indexing']"
+        :projects="['django-sources/indexing', 'empty/indexing', 'flask/indexing', 'keras/indexing', 'mypy/indexing', 'notebooks-case-indexing/indexing']"
       />
     </section>
     <section>

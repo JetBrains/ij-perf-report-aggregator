@@ -77,6 +77,7 @@ enum ROUTES {
   IntelliJUltimateDashboard = `${ROUTE_PREFIX.IntelliJ}/ultimateDashboard`,
   IntelliJUIDashboard = `${ROUTE_PREFIX.IntelliJ}/uiDashboard`,
   IntelliJSearchEverywhereExDashboard = `${ROUTE_PREFIX.IntelliJ}/searchEverywhereExDashboard`,
+  IntelliJTerminalDashboard = `${ROUTE_PREFIX.IntelliJ}/terminalDashboard`,
   IntelliJEmbeddingSearchDashboard = `${ROUTE_PREFIX.EmbeddingSearch}/dashboard`,
   IntelliJK2Dashboard = `${ROUTE_PREFIX.IntelliJKotlinK2Performance}/${DASHBOARD_ROUTE}`,
   IntelliJDevTests = `${ROUTE_PREFIX.IntelliJ}/${DEV_TEST_ROUTE}`,
@@ -345,6 +346,7 @@ const IDEA: Product = {
         tab(ROUTES.IntelliJUltimateDashboard, "Ultimate"),
         tab(ROUTES.IntelliJUIDashboard, "UI"),
         tab(ROUTES.IntelliJSearchEverywhereExDashboard, "Search Everywhere Ex"),
+        tab(ROUTES.IntelliJTerminalDashboard, "Terminal"),
         tab(ROUTES.IntelliJDevTests, "Tests (Dev)"),
         tab(ROUTES.IntelliJCompareBranches, COMPARE_BRANCHES_LABEL),
         tab(ROUTES.IntelliJCompareModes, COMPARE_MODES_LABEL),
@@ -872,6 +874,7 @@ const intellijRoutes = [
   dashboard(ROUTES.IntelliJUltimateDashboard, () => import("./components/intelliJ/UltimateDashboard.vue"), "IntelliJ Ultimate Performance dashboard"),
   dashboard(ROUTES.IntelliJUIDashboard, () => import("./components/intelliJ/UIDashboard.vue"), "IntelliJ UI Performance dashboard"),
   dashboard(ROUTES.IntelliJSearchEverywhereExDashboard, () => import("./components/intelliJ/SearchEverywhereExDashboard.vue"), "IntelliJ Search Everywhere Ex dashboard"),
+  dashboard(ROUTES.IntelliJTerminalDashboard, () => import("./components/intelliJ/TerminalDashboard.vue"), "IntelliJ Terminal Performance dashboard"),
   dashboard(ROUTES.IntelliJK2Dashboard, () => import("./components/intelliJ/PerformanceK2Dashboard.vue"), "IntelliJ Performance K2 dashboard"),
   dashboard(ROUTES.IntelliJGradleDashboardDev, () => import("./components/intelliJ/build-tools/gradle/GradleImportPerformanceDashboardDevServer.vue"), "Gradle Import DevServer"),
   dashboard(

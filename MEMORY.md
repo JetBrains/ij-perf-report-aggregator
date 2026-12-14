@@ -1,8 +1,8 @@
 # Memory
 
 ## Index
-- [[ci/junie-workflow-pinning]] The `.github/workflows/junie.yml` workflow in ij-perf-report-aggregator calls the reusable workflow `ej-issue.yml` from 
-- [[testing/dashboard-tooling-environment]] The ij-perf-report-aggregator dev environment requires pnpm to be installed separately, since pnpm is not preinstalled t
-- [[data-query/query-encoding]] Queries sent to the `/api/q/` endpoint are zstd-compressed with the dictionary `pkg/util/zstd.dictionary` and base64 Raw
-- [[data-query/api-endpoints]] The dashboard's `/api/q/` requests go to `https://ij-perf-api.labs.jb.gg` when the page hostname is `ij-perf-api.labs.jb
-- [[dashboard/machine-selection]] In the dashboard, a machine selection saved in persisted state takes precedence over a DashboardPage `initial-machine` v
+- [[ci/junie-workflow-pinning]] The `junie.yml` GitHub workflow calls the reusable workflow `ej-issue.yml` from another repository, pinned to a commit SHA.
+- [[testing/dashboard-tooling-environment]] pnpm is not preinstalled in the ij-perf-report-aggregator dev environment; the repo's pnpm pin and the dashboard type-check and lint commands.
+- [[data-query/query-encoding]] Queries sent to `/api/q/` are zstd-compressed with a shared dictionary and base64 RawURL encoded; the decoder and the dashboard loader.
+- [[data-query/api-endpoints]] Which API host the dashboard's `/api/q/` requests go to, and how the production API answers unauthenticated requests (OAuth redirect).
+- [[dashboard/machine-selection]] Machine selection precedence in the dashboard: persisted state beats DashboardPage `initial-machine`; drilldown agent names are normalized to hardware-class groups.

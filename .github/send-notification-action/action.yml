@@ -73,8 +73,11 @@ runs:
           | {channel: $channel, text: $text, blocks: [{type: "section", text: {type: "mrkdwn", text: $text}}]}
         ')
         echo "payload=$payload" >> "$GITHUB_OUTPUT"
-    - uses: slackapi/slack-github-action@v1.24.0
+    - uses: slackapi/slack-github-action@v4.1.0
       with:
+        webhook: ${{ inputs.secret }}
+        webhook-type: webhook-trigger
+        # Preserve the flattened fields sent by v1 to the Slack workflow.
+        payload-delimiter: "."
         payload: ${{ steps.payload.outputs.payload }}
-      env:
-        SLACK_WEBHOOK_URL: ${{ inputs.secret }}
+        errors: true

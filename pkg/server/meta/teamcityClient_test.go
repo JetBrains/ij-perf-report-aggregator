@@ -48,6 +48,7 @@ func newGapTestClient(t *testing.T, stub gapStub) *TeamCityClient {
 			*stub.requested = true
 		}
 		w.Header().Set("Content-Type", "application/json")
+		var response map[string]any
 		locator := r.URL.Query().Get("locator")
 		switch {
 		case r.URL.Path == "/app/rest/builds":
@@ -60,12 +61,12 @@ func newGapTestClient(t *testing.T, stub gapStub) *TeamCityClient {
 				}
 				changes = append(changes, map[string]any{"id": c.Id, "version": c.Version, "vcsRootInstance": map[string]any{"id": root}})
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			response = map[string]any{
 				"build": []map[string]any{{
 					"revisions": map[string]any{"revision": []map[string]any{{"vcs-root-instance": map[string]any{"id": "product"}}}},
 					"changes":   map[string]any{"change": changes},
 				}},
-			})
+			}
 		case strings.HasPrefix(r.URL.Path, "/app/rest/builds/"):
 			// getBuildRevision asks for the revisions field; getBuildInfo does not.
 			if strings.Contains(r.URL.RawQuery, "revisions") {
@@ -73,9 +74,9 @@ func newGapTestClient(t *testing.T, stub gapStub) *TeamCityClient {
 				if stub.prevRev != "" {
 					rev = append(rev, map[string]string{"version": stub.prevRev})
 				}
-				_ = json.NewEncoder(w).Encode(map[string]any{"revisions": map[string]any{"revision": rev}})
+				response = map[string]any{"revisions": map[string]any{"revision": rev}}
 			} else {
-				_ = json.NewEncoder(w).Encode(map[string]any{"buildTypeId": "BT", "branchName": stub.branch})
+				response = map[string]any{"buildTypeId": "BT", "branchName": stub.branch}
 			}
 		case strings.HasPrefix(r.URL.Path, "/app/rest/changes"):
 			// getChangeID: resolve a revision (version:) to its change id.
@@ -83,10 +84,12 @@ func newGapTestClient(t *testing.T, stub gapStub) *TeamCityClient {
 			if id, ok := stub.changeIDs[versionFromLocator(locator)]; ok && id != 0 {
 				change = append(change, map[string]int64{"id": id})
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"change": change})
+			response = map[string]any{"change": change}
 		default:
 			http.NotFound(w, r)
+			return
 		}
+		assert.NoError(t, json.NewEncoder(w).Encode(response))
 	}))
 	t.Cleanup(srv.Close)
 	return &TeamCityClient{teamCityURL: srv.URL, authToken: "test-token"}

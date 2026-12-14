@@ -84,7 +84,9 @@ func CreatePostJaegerTrace() http.HandlerFunc {
 			return
 		}
 		writer.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(writer).Encode(JaegerTraceResponse{Url: jaeger.searchUrl(traceIds)})
+		if err := json.NewEncoder(writer).Encode(JaegerTraceResponse{Url: jaeger.searchUrl(traceIds)}); err != nil {
+			slog.Error("failed to write Jaeger trace response", "buildId", params.BuildId, "project", params.ProjectName, "error", err)
+		}
 	}
 }
 

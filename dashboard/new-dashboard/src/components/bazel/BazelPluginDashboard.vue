@@ -16,19 +16,6 @@
       />
     </section>
 
-    <Divider title="Sync (FUS)" />
-
-    <section>
-      <GroupProjectsChart
-        v-for="chart in fusChartsDeclaration"
-        :key="chart.label"
-        :label="chart.label"
-        :measure="chart.measures"
-        :projects="chart.projects"
-        :value-unit="chart.valueUnit"
-      />
-    </section>
-
     <Divider title="C++" />
 
     <section>
@@ -112,14 +99,6 @@ const chartsDeclaration: BazelCharts[] = metricsDeclaration.map((metricGroup) =>
 // The test publishes the `bazel.sync` FUS events as `fus_bazel.sync.<sync phase>[.<suffix>]`
 const sync = "fus_bazel.sync.second_phase"
 
-const fusChartsDeclaration: LabeledChart[] = [
-  { label: "Sync", measures: [sync], projects: allProjects },
-  { label: "Collect project details", measures: [`${sync}.phase.collect_project_details`], projects: allProjects },
-  { label: "Apply project model", measures: [`${sync}.phase.apply_project_model`], projects: allProjects },
-  { label: "Java import", measures: [`${sync}.importer.JavaBazelWorkspaceImporter`], projects: allProjects },
-  { label: "Resolved targets", measures: [`${sync}.resolved.targets`], projects: allProjects, valueUnit: "counter" },
-]
-
 const cppChartsDeclaration: LabeledChart[] = [
   { label: "C++ import", measures: [`${sync}.importer.CcWorkspaceImporter`], projects: cppProjects },
   { label: "Sync and C++ import", measures: [sync, `${sync}.importer.CcWorkspaceImporter`], projects: cppProjects },
@@ -141,12 +120,6 @@ const cppChartsDeclaration: LabeledChart[] = [
   {
     label: "C++ targets",
     measures: [`${sync}.targets.c_c++`, `${sync}.resolved.targets`],
-    projects: cppProjects,
-    valueUnit: "counter",
-  },
-  {
-    label: "Memory of the C++ project",
-    measures: ["bsp.used.after.sync.mb", "bsp.used.after.indexing.mb"],
     projects: cppProjects,
     valueUnit: "counter",
   },

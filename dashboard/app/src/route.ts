@@ -1,8 +1,7 @@
 import { ParentRouteRecord } from "new-dashboard/src/components/common/route"
 import { getNewDashboardRoutes } from "new-dashboard/src/routes"
 import { nextTick } from "vue"
-import { createRouter, createWebHistory, RouteLocationNormalized, Router, RouteRecordRaw } from "vue-router"
-import { SCROLL_RESTORATION_RESTORE_DEFAULT, ScrollRestorationSessionEntry } from "vue-router/experimental"
+import { createRouter, createWebHistory, Router, RouteRecordRaw } from "vue-router"
 
 function addRoutes(routes: ParentRouteRecord[], result: RouteRecordRaw[]) {
   for (const route of routes) {
@@ -35,15 +34,4 @@ export function createAndConfigureRouter(): Router {
     })
   })
   return router
-}
-
-export function restoreScroll(entry: ScrollRestorationSessionEntry | null | undefined, to: RouteLocationNormalized) {
-  if (to.hash) {
-    const element = document.querySelector(to.hash)
-    const yOffset = -60 // Adjust this value as needed for your fixed header or other elements
-    const y = (element?.getBoundingClientRect().top ?? 0) + window.scrollY + yOffset
-    window.scrollTo({ top: y, behavior: "smooth" })
-    return
-  }
-  SCROLL_RESTORATION_RESTORE_DEFAULT(entry, to)
 }

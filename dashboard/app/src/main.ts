@@ -8,7 +8,8 @@ import Tooltip from "openvue/tooltip"
 import { createApp } from "vue"
 import { SCROLL_RESTORATION_CAPTURE_DEFAULT, ScrollRestoration } from "vue-router/experimental"
 import App from "./App.vue"
-import { createAndConfigureRouter, restoreScroll } from "./route"
+import { restoreScroll } from "./restoreScroll"
+import { createAndConfigureRouter } from "./route"
 // get rid of color.png
 // avoid tiff/svg/other deprecated stuff in a final build
 import "../theme/primeicons.css"

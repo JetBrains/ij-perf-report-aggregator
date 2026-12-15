@@ -245,6 +245,7 @@ enum ROUTES {
   LSPTests = `${ROUTE_PREFIX.LSP}/${TEST_ROUTE}`,
   LSPDashboard = `${ROUTE_PREFIX.LSP}/${DASHBOARD_ROUTE}`,
   LSPBuildToolsImportDashboard = `${ROUTE_PREFIX.LSP}/buildToolsImport`,
+  LSPUltimateDashboard = `${ROUTE_PREFIX.LSP}/ultimate`,
   GoLSPTests = `${ROUTE_PREFIX.GoLSP}/${TEST_ROUTE}`,
   GoLSPDashboard = `${ROUTE_PREFIX.GoLSP}/${DASHBOARD_ROUTE}`,
   IJLightStartupDashboard = `${ROUTE_PREFIX.IJLight}/${STARTUP_ROUTE}`,
@@ -785,7 +786,12 @@ const LSP: Product = {
     {
       url: ROUTE_PREFIX.LSP,
       label: "",
-      tabs: [tab(ROUTES.LSPDashboard, "Dashboard"), tab(ROUTES.LSPBuildToolsImportDashboard, "Build Tools Import"), tab(ROUTES.LSPTests, "Tests")],
+      tabs: [
+        tab(ROUTES.LSPDashboard, "Dashboard"),
+        tab(ROUTES.LSPBuildToolsImportDashboard, "Build Tools Import"),
+        tab(ROUTES.LSPUltimateDashboard, "Ultimate"),
+        tab(ROUTES.LSPTests, "Tests"),
+      ],
     },
   ],
 }
@@ -1230,6 +1236,7 @@ const lspRoutes = [
   } satisfies TypedRouteRecord<PerformanceTestsProps>,
   dashboard(ROUTES.LSPDashboard, () => import("./components/lsp/LSPDashboard.vue"), "LSP Dashboard"),
   dashboard(ROUTES.LSPBuildToolsImportDashboard, () => import("./components/lsp/LSPBuildToolsImportDashboard.vue"), "LSP Build Tools Import"),
+  dashboard(ROUTES.LSPUltimateDashboard, () => import("./components/lsp/LSPUltimateDashboard.vue"), "LSP Ultimate"),
 ]
 
 const goLspRoutes = [

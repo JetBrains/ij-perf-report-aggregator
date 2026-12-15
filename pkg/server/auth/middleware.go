@@ -29,14 +29,21 @@ const (
 	maxLoggedCallers  = 10_000
 )
 
-// ConfigFromEnv reads AUTH_MODE, AUTH_SPACE_URL, AUTH_SPACE_APPLICATIONS (name=clientId, comma-separated) and
-// AUTH_EMAIL_DOMAINS (comma-separated).
+// ConfigFromEnv reads AUTH_MODE, AUTH_SPACE_URL, AUTH_SPACE_APPLICATIONS (name=clientId, comma-separated),
+// AUTH_SPACE_SIGN_IN_CLIENT_ID, AUTH_SPACE_CLIENT_SECRET, AUTH_EMAIL_DOMAINS (comma-separated), AUTH_OAUTH_ISSUER,
+// AUTH_OAUTH_AUTHORIZE_ORIGIN, AUTH_OAUTH_LOCAL_USER and AUTH_ENFORCED_PATHS (comma-separated).
 func ConfigFromEnv() (Config, error) {
 	config := Config{
-		Mode:              Mode(strings.ToLower(strings.TrimSpace(os.Getenv("AUTH_MODE")))),
-		SpaceURL:          envOr("AUTH_SPACE_URL", "https://jetbrains.team"),
-		SpaceApplications: make(map[string]string),
-		EmailDomains:      splitList(envOr("AUTH_EMAIL_DOMAINS", "jetbrains.com")),
+		Mode:                 Mode(strings.ToLower(strings.TrimSpace(os.Getenv("AUTH_MODE")))),
+		SpaceURL:             envOr("AUTH_SPACE_URL", "https://jetbrains.team"),
+		SpaceApplications:    make(map[string]string),
+		SpaceSignInClientId:  strings.TrimSpace(os.Getenv("AUTH_SPACE_SIGN_IN_CLIENT_ID")),
+		SpaceClientSecret:    strings.TrimSpace(os.Getenv("AUTH_SPACE_CLIENT_SECRET")),
+		EmailDomains:         splitList(envOr("AUTH_EMAIL_DOMAINS", "jetbrains.com")),
+		OAuthIssuer:          strings.TrimSpace(os.Getenv("AUTH_OAUTH_ISSUER")),
+		OAuthAuthorizeOrigin: strings.TrimSpace(os.Getenv("AUTH_OAUTH_AUTHORIZE_ORIGIN")),
+		OAuthLocalUser:       strings.ToLower(strings.TrimSpace(os.Getenv("AUTH_OAUTH_LOCAL_USER"))),
+		EnforcedPaths:        splitList(os.Getenv("AUTH_ENFORCED_PATHS")),
 	}
 	switch config.Mode {
 	case "":
@@ -76,13 +83,22 @@ func splitList(value string) []string {
 
 // NewMiddleware returns nil for ModeOff. isExempt names the paths that stay open in every mode.
 func NewMiddleware(config Config, isExempt func(path string) bool) func(http.Handler) http.Handler {
+	return Middleware(NewAuthenticator(config), isExempt)
+}
+
+// Middleware is NewMiddleware for an authenticator that OAuthServer shares.
+func Middleware(authenticator *Authenticator, isExempt func(path string) bool) func(http.Handler) http.Handler {
+	config := authenticator.config
 	if config.Mode == ModeOff || config.Mode == "" {
 		return nil
 	}
 
-	authenticator := NewAuthenticator(config)
-	rejected := &rejectionLog{now: authenticator.config.Now, lastLogged: make(map[string]time.Time)}
-	enforce := config.Mode == ModeEnforce
+	rejected := &rejectionLog{now: config.Now, lastLogged: make(map[string]time.Time)}
+	// RFC 9728: the 401 tells an MCP client where to read how it signs in
+	challenge := "Bearer"
+	if authenticator.OAuthEnabled() {
+		challenge = `Bearer resource_metadata="` + config.OAuthIssuer + protectedResourceMetadataPath + `"`
+	}
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -97,6 +113,7 @@ func NewMiddleware(config Config, isExempt func(path string) bool) func(http.Han
 				return
 			}
 
+			enforce := config.Mode == ModeEnforce || isEnforcedPath(config.EnforcedPaths, request.URL.Path)
 			rejected.record(request, err, enforce)
 			switch {
 			case !enforce:
@@ -104,11 +121,25 @@ func NewMiddleware(config Config, isExempt func(path string) bool) func(http.Han
 			case errors.Is(err, errUnavailable):
 				http.Error(writer, "Authentication is temporarily unavailable", http.StatusServiceUnavailable)
 			default:
-				writer.Header().Set("WWW-Authenticate", "Bearer")
+				if request.Header.Get("Authorization") != "" {
+					// the client had a token and it was refused: it should refresh or sign in again
+					writer.Header().Set("WWW-Authenticate", challenge+`, error="invalid_token"`)
+				} else {
+					writer.Header().Set("WWW-Authenticate", challenge)
+				}
 				http.Error(writer, "Unauthorized", http.StatusUnauthorized)
 			}
 		})
 	}
+}
+
+func isEnforcedPath(prefixes []string, path string) bool {
+	for _, prefix := range prefixes {
+		if path == prefix || strings.HasPrefix(path, strings.TrimSuffix(prefix, "/")+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 // rejectionLog logs one line per caller, route and reason in logRepeatInterval, so that the log of ModeLog is a

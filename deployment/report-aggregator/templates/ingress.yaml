@@ -100,6 +100,14 @@ spec:
                 name: backend
                 port:
                   number: 80
+          # the OAuth metadata of the MCP sign-in: a client reads it from the root of the host (RFC 9728, RFC 8414)
+          - path: /.well-known
+            pathType: Prefix
+            backend:
+              service:
+                name: backend
+                port:
+                  number: 80
           - path: /
             pathType: Prefix
             backend:

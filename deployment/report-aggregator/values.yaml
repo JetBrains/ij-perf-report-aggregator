@@ -9,11 +9,27 @@ ingressBackend:
 auth:
   # What the backend does with a request that has no accepted credential (AT-5867): "off" checks nothing, "log"
   # lets it through and logs it, "enforce" answers 401. A credential is the token of a Space application listed
-  # below, or the Google access token that oauth2-proxy passes for a dashboard user.
+  # below, the token of a Space user who signed in through spaceSignIn, a token the MCP sign-in issued, or the Google
+  # access token that oauth2-proxy passes for a dashboard user.
   mode: "off"
   # The Space applications that may call the API, <name for the log>: <client id>. The client id is the `sub`
   # claim of the application's token. No token is stored here: the backend asks Space about each one.
   spaceApplications: {}
+  # Path prefixes that answer 401 in the "log" mode too, to close one endpoint before the rest, e.g. ["/api/mcp"].
+  enforcedPaths: []
+  # Whether MCP clients sign in through the backend's own OAuth authorization server: a client finds it from the 401
+  # of /api/mcp, registers, opens the sign-in on ingress.host (where oauth2-proxy signs the person in) and refreshes
+  # its token by itself. A client that returns to localhost is connected at once; another one is shown a consent
+  # page. Needs the tables of db-schema/meta/mcp_oauth.sql in the meta database.
+  mcpSignIn: false
+  # The Space application people sign in through outside the browser (MCP clients, scripts). The backend accepts a
+  # Space user token only if it was created through this application, and reads the user's profile with the
+  # application's client credentials, so the application needs the right to view member profiles. The Kubernetes
+  # secret holds the client secret under the key `client-secret`; it is optional, and without it the backend
+  # refuses user tokens.
+  spaceSignIn:
+    clientId: ""
+    secretName: ij-perf-space-auth
 collector:
   teamcityUrl: "http://buildserver.labs.intellij.net"
   buildConfigurations: []

@@ -86,7 +86,8 @@ func Serve(dbUrl string, natsUrl string) error {
 	}
 
 	router.Use(prometheusMetrics.Middleware)
-	router.Use(middleware.AllowContentType("application/octet-stream", "application/json"))
+	// the form type is what the token endpoint and the consent page of the MCP sign-in take
+	router.Use(middleware.AllowContentType("application/octet-stream", "application/json", "application/x-www-form-urlencoded"))
 	router.Use(cors.New(cors.Options{
 		AllowedOrigins: []string{"*"},
 		AllowedMethods: []string{"GET", "POST", "DELETE"},
@@ -100,11 +101,21 @@ func Serve(dbUrl string, natsUrl string) error {
 	if err != nil {
 		return err
 	}
+	authenticator := auth.NewAuthenticator(authConfig)
+	var oauthServer *auth.OAuthServer
+	if authenticator.OAuthEnabled() {
+		oauthServer = auth.NewOAuthServer(authenticator, dbpool)
+	}
 	// Prometheus scrapes the pod itself, and the ingress answers 403 on this path
-	if authMiddleware := auth.NewMiddleware(authConfig, func(path string) bool { return path == "/api/metrics" }); authMiddleware != nil {
+	isOpenPath := func(path string) bool { return path == "/api/metrics" || auth.IsOAuthPath(path) }
+	if authMiddleware := auth.Middleware(authenticator, isOpenPath); authMiddleware != nil {
 		router.Use(authMiddleware)
 	}
-	slog.Info("authentication", "mode", authConfig.Mode, "spaceApplications", len(authConfig.SpaceApplications))
+	slog.Info("authentication", "mode", authConfig.Mode, "spaceApplications", len(authConfig.SpaceApplications),
+		"mcpSignIn", oauthServer != nil, "enforcedPaths", authConfig.EnforcedPaths)
+	if oauthServer != nil {
+		oauthServer.Register(router)
+	}
 
 	router.Handle("/api/metrics", prometheusMetrics.Handler())
 

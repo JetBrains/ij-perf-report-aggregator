@@ -3,8 +3,10 @@ package auth
 import (
 	"encoding/base64"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -16,6 +18,11 @@ import (
 const (
 	allowedClientId = "11111111-2222-4333-8444-555555555555"
 	goodSpaceSecret = "accepted-by-space"
+
+	signInClientId = "99999999-8888-4777-8666-555555555555"
+	clientSecret   = "secret-of-the-sign-in-application"
+	accessToken    = "access-token-of-ij-perf"
+	profileId      = "2Zx5Ab0q1WcD"
 )
 
 // providers stands for Space and Google: Space accepts a token that ends with goodSpaceSecret, Google answers the
@@ -25,13 +32,17 @@ type providers struct {
 	spaceCalls  atomic.Int32
 	googleCalls atomic.Int32
 	googleUsers map[string]UserInfo
+	// Space profiles by id
+	profiles     map[string]spaceProfile
+	accessCalls  atomic.Int32
+	profileCalls atomic.Int32
 	// set to answer every request with this status
 	failWith atomic.Int32
 }
 
 func newProviders(t *testing.T) *providers {
 	t.Helper()
-	p := &providers{googleUsers: map[string]UserInfo{}}
+	p := &providers{googleUsers: map[string]UserInfo{}, profiles: map[string]spaceProfile{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/http/permissions", func(w http.ResponseWriter, r *http.Request) {
 		p.spaceCalls.Add(1)
@@ -45,6 +56,30 @@ func newProviders(t *testing.T) *providers {
 			return
 		}
 		_, _ = w.Write([]byte("{}"))
+	})
+	mux.HandleFunc("/oauth/token", func(w http.ResponseWriter, r *http.Request) {
+		p.accessCalls.Add(1)
+		id, secret, _ := r.BasicAuth()
+		if id != signInClientId || secret != clientSecret || r.PostFormValue("grant_type") != "client_credentials" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`{"access_token":"` + accessToken + `","expires_in":600}`))
+	})
+	mux.HandleFunc("/api/http/team-directory/profiles/", func(w http.ResponseWriter, r *http.Request) {
+		p.profileCalls.Add(1)
+		if r.Header.Get("Authorization") != bearerPrefix+accessToken {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		profile, ok := p.profiles[strings.TrimPrefix(r.URL.Path, "/api/http/team-directory/profiles/id:")]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if err := json.NewEncoder(w).Encode(profile); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		}
 	})
 	mux.HandleFunc("/userinfo", func(w http.ResponseWriter, r *http.Request) {
 		p.googleCalls.Add(1)
@@ -74,6 +109,26 @@ func (p *providers) config(mode Mode) Config {
 		EmailDomains:      []string{"jetbrains.com"},
 		GoogleUserInfoURL: p.server.URL + "/userinfo",
 	}
+}
+
+// userConfig also accepts the tokens of people who signed in through signInClientId.
+func (p *providers) userConfig(mode Mode) Config {
+	config := p.config(mode)
+	config.SpaceSignInClientId = signInClientId
+	config.SpaceClientSecret = clientSecret
+	return config
+}
+
+func profileOf(emails ...string) spaceProfile {
+	profile := spaceProfile{Username: "jane.doe"}
+	for _, email := range emails {
+		blocked := strings.HasPrefix(email, "blocked:")
+		profile.Emails = append(profile.Emails, struct {
+			Email   string `json:"email"`
+			Blocked bool   `json:"blocked"`
+		}{Email: strings.TrimPrefix(email, "blocked:"), Blocked: blocked})
+	}
+	return profile
 }
 
 func spaceToken(t *testing.T, claims map[string]any, signature string) string {
@@ -231,6 +286,125 @@ func TestSpaceApplicationToken(t *testing.T) {
 			assert.Equal(t, tc.wantSpaceCalls, p.spaceCalls.Load())
 		})
 	}
+}
+
+func TestSpaceUserToken(t *testing.T) {
+	t.Parallel()
+	past := time.Now().Add(-time.Hour).Unix()
+
+	// the claims of a good token; a case changes one of them, and a nil value removes it
+	cases := map[string]struct {
+		claims     map[string]any
+		signature  string
+		profile    *spaceProfile
+		wantStatus int
+		// whether Space is asked about the token, and for the profile
+		wantSpaceCalls   int32
+		wantProfileCalls int32
+	}{
+		"user of an allowed domain": {
+			profile:          new(profileOf("jane@example.org", "Jane.Doe@JetBrains.com")),
+			wantStatus:       http.StatusOK,
+			wantSpaceCalls:   1,
+			wantProfileCalls: 1,
+		},
+		"token refused by Space": {
+			signature:      "forged",
+			profile:        new(profileOf("jane.doe@jetbrains.com")),
+			wantStatus:     http.StatusUnauthorized,
+			wantSpaceCalls: 1,
+		},
+		"token created through another application": {
+			claims:     map[string]any{"aud": allowedClientId},
+			profile:    new(profileOf("jane.doe@jetbrains.com")),
+			wantStatus: http.StatusUnauthorized,
+		},
+		"token of another Space": {
+			claims:     map[string]any{"iss": "https://example.jetbrains.space"},
+			profile:    new(profileOf("jane.doe@jetbrains.com")),
+			wantStatus: http.StatusUnauthorized,
+		},
+		"expired token": {
+			claims:     map[string]any{"exp": past},
+			profile:    new(profileOf("jane.doe@jetbrains.com")),
+			wantStatus: http.StatusUnauthorized,
+		},
+		"no email of an allowed domain": {
+			profile:          new(profileOf("jane@example.org")),
+			wantStatus:       http.StatusUnauthorized,
+			wantSpaceCalls:   1,
+			wantProfileCalls: 1,
+		},
+		"blocked email": {
+			profile:          new(profileOf("blocked:jane.doe@jetbrains.com")),
+			wantStatus:       http.StatusUnauthorized,
+			wantSpaceCalls:   1,
+			wantProfileCalls: 1,
+		},
+		"no such profile": {
+			wantStatus:       http.StatusUnauthorized,
+			wantSpaceCalls:   1,
+			wantProfileCalls: 1,
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := newProviders(t)
+			if tc.profile != nil {
+				p.profiles[profileId] = *tc.profile
+			}
+
+			claims := map[string]any{"principal_type": "USER", "sub": profileId, "iss": p.server.URL + "/", "aud": signInClientId}
+			maps.Copy(claims, tc.claims)
+			signature := tc.signature
+			if signature == "" {
+				signature = goodSpaceSecret
+			}
+
+			status, reached := call(t, p.userConfig(ModeEnforce), "/api/mcp", bearer(spaceToken(t, claims, signature)))
+
+			assert.Equal(t, tc.wantStatus, status)
+			assert.Equal(t, tc.wantStatus == http.StatusOK, reached)
+			assert.Equal(t, tc.wantSpaceCalls, p.spaceCalls.Load())
+			assert.Equal(t, tc.wantProfileCalls, p.profileCalls.Load())
+		})
+	}
+}
+
+func TestSpaceUserTokenNeedsTheSecret(t *testing.T) {
+	t.Parallel()
+	p := newProviders(t)
+	p.profiles[profileId] = profileOf("jane.doe@jetbrains.com")
+	token := spaceToken(t, map[string]any{"principal_type": "USER", "sub": profileId, "iss": p.server.URL, "aud": signInClientId}, goodSpaceSecret)
+
+	// without the secret the user path is off, and Space is not asked
+	status, _ := call(t, p.config(ModeEnforce), "/api/mcp", bearer(token))
+	assert.Equal(t, http.StatusUnauthorized, status)
+	assert.Zero(t, p.spaceCalls.Load())
+
+	// a wrong secret is a fault of the deployment: 503, so that the client keeps its token
+	config := p.userConfig(ModeEnforce)
+	config.SpaceClientSecret = "wrong"
+	status, _ = call(t, config, "/api/mcp", bearer(token))
+	assert.Equal(t, http.StatusServiceUnavailable, status)
+}
+
+func TestSpaceAccessTokenIsReused(t *testing.T) {
+	t.Parallel()
+	p := newProviders(t)
+	p.profiles[profileId] = profileOf("jane.doe@jetbrains.com")
+	middleware := NewMiddleware(p.userConfig(ModeEnforce), func(string) bool { return false })
+
+	for _, signature := range []string{"first-" + goodSpaceSecret, "second-" + goodSpaceSecret} {
+		token := spaceToken(t, map[string]any{"principal_type": "USER", "sub": profileId, "iss": p.server.URL, "aud": signInClientId}, signature)
+		status, _ := callThrough(middleware, "/api/mcp", bearer(token))
+		assert.Equal(t, http.StatusOK, status)
+	}
+
+	assert.Equal(t, int32(2), p.profileCalls.Load())
+	assert.Equal(t, int32(1), p.accessCalls.Load())
 }
 
 func TestGoogleAccessToken(t *testing.T) {

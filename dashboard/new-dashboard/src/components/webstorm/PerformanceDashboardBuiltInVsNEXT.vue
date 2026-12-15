@@ -51,6 +51,7 @@ const variantOptions = [
   { label: "NEXT", value: "NEXT" },
   { label: "SPTE_JS", value: "SPTE_JS" },
   { label: "TSGO_PROXY", value: "TSGO_PROXY" },
+  { label: "TSGO_TSKOTLIN", value: "TSGO_TSKOTLIN" },
 ]
 
 const allProjectVariants = variantOptions.map((option) => option.value)

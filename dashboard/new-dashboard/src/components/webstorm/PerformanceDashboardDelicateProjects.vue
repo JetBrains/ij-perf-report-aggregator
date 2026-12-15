@@ -24,7 +24,7 @@
           <GroupProjectsChart
             :label="project"
             :measure="group.measure"
-            :projects="[project, project + 'SPTE_JS', project + 'TSGO_PROXY']"
+            :projects="[project, project + 'SPTE_JS', project + 'TSGO_PROXY', project + 'TSGO_TSKOTLIN']"
           />
         </div>
       </section>

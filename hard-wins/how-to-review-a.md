@@ -7,7 +7,7 @@ sources:
   - dashboard/new-dashboard/src/routes.ts@branch:idecli-dashboard
 added: 2026-12-10
 procedure: true
-helpful: 1
+helpful: 2
 ---
 
 # How to review a PR on ij-perf-report-aggregator in the Air automation

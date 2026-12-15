@@ -57,7 +57,9 @@ func newProviders(t *testing.T) *providers {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(user)
+		if err := json.NewEncoder(w).Encode(user); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		}
 	})
 	p.server = httptest.NewServer(mux)
 	t.Cleanup(p.server.Close)

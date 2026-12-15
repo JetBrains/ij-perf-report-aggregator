@@ -29,9 +29,9 @@ const TEST_PACKAGE = "com.jetbrains.ls.performanceTest.ultimate"
 
 const chartsDeclaration: ChartDefinition[] = [
   {
-    labels: ["find usages - mean", "find usages - max"],
-    measures: ["findUsages.mean.ms", "findUsages.max.ms"],
-    descriptions: ["the mean of the measured passes", "the slowest of the measured passes, usually the first and cold one"],
+    labels: ["find usages"],
+    measures: [["findUsages.mean.ms", "findUsages.max.ms"]],
+    descriptions: ["the mean and the slowest of the measured passes; the slowest is usually the first and cold one"],
     projects: [`${TEST_PACKAGE}.LanguageServerUltimateFindUsagesPerformanceTest.findUsages`],
     aliases: ["EelApi in the monorepo"],
   },

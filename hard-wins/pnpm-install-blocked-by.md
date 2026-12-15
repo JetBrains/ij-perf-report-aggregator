@@ -4,7 +4,7 @@ sources:
   - claude:62ad2d4c-714d-466f-b537-6357f3cc096c
   - package.json@400fd1c97a4c
 added: 2026-12-11
-helpful: 1
+helpful: 2
 ---
 
 # pnpm install blocked by Node runtime pin in ij-perf-report-aggregator

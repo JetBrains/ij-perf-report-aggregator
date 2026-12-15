@@ -96,6 +96,16 @@ func Serve(dbUrl string, natsUrl string) error {
 	router.Use(middleware.Heartbeat("/health-check"))
 	router.Use(middleware.Recoverer)
 
+	authConfig, err := auth.ConfigFromEnv()
+	if err != nil {
+		return err
+	}
+	// Prometheus scrapes the pod itself, and the ingress answers 403 on this path
+	if authMiddleware := auth.NewMiddleware(authConfig, func(path string) bool { return path == "/api/metrics" }); authMiddleware != nil {
+		router.Use(authMiddleware)
+	}
+	slog.Info("authentication", "mode", authConfig.Mode, "spaceApplications", len(authConfig.SpaceApplications))
+
 	router.Handle("/api/metrics", prometheusMetrics.Handler())
 
 	router.Get("/api/meta/degradations", CreateGetDegradationsHandler(dbpool))

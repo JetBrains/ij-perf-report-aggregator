@@ -37,6 +37,14 @@ spec:
                 secretKeyRef:
                   name: ij-meta-secret
                   key: db_url
+            - name: AUTH_MODE
+              value: {{ .Values.auth.mode | quote }}
+            {{- $spaceApplications := list }}
+            {{- range $name, $clientId := .Values.auth.spaceApplications }}
+            {{- $spaceApplications = append $spaceApplications (printf "%s=%s" $name $clientId) }}
+            {{- end }}
+            - name: AUTH_SPACE_APPLICATIONS
+              value: {{ join "," $spaceApplications | quote }}
             - name: TEAMCITY_TOKEN
               valueFrom:
                 secretKeyRef:

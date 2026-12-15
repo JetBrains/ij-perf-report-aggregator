@@ -6,6 +6,7 @@ const PROJECT_NAMES = [
   "project-import-maven-1000-modules-maven-3.9.16/",
   "project-import-maven-1000-modules-maven-3.10.0/",
   "project-import-maven-1000-modules-maven-4.0.0-rc-7/",
+  "project-import-maven-1000-modules-limited-ram/",
   "project-import-maven-5000-modules/",
   "project-import-maven-5000-modules-incremental/",
   "project-import-maven-embabel/",

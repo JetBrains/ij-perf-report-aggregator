@@ -2,24 +2,29 @@
   <Dialog
     v-model:visible="visible"
     modal
-    header="Add to incident"
-    :style="{ width: '44rem' }"
+    header="Track this change in an incident"
+    :style="{ width: '42rem' }"
   >
-    <div class="flex flex-col gap-4 text-sm">
+    <div class="flex flex-col gap-5 text-sm">
       <div
         v-if="observation"
         class="flex flex-col gap-1 rounded border border-gray-200 dark:border-gray-700 p-3"
       >
         <span class="font-medium">{{ observation.point.series.project }} · {{ observation.point.series.metric }}</span>
-        <span>
-          Build {{ observation.point.run.buildId }}
-          <template v-if="observation.previousRun">after {{ observation.previousRun.buildId }}</template>
-          · {{ observation.point.series.machine }} · {{ observation.point.series.branch }}
+        <span class="text-gray-500 dark:text-gray-400">
+          Build {{ observation.point.run.buildId }}<template v-if="observation.previousRun"> compared with {{ observation.previousRun.buildId }}</template> ·
+          {{ observation.point.series.machine }} · {{ observation.point.series.branch }}
         </span>
         <span v-if="observation.before">
           {{ formatValue(observation.before.value, observation.point.series.unit) }} →
           {{ formatValue(observation.after.value, observation.point.series.unit) }}
           <span class="font-medium">{{ formatDelta(observation.before.value, observation.after.value, observation.point.series.unit) }}</span>
+        </span>
+        <span
+          v-if="smallChange"
+          class="text-xs text-gray-500 dark:text-gray-400"
+        >
+          A small change: check that it is not noise before you open an incident for it.
         </span>
       </div>
 
@@ -41,100 +46,96 @@
         >
       </div>
 
-      <section class="flex flex-col gap-2">
-        <span class="font-medium">Candidates</span>
-        <span v-if="loading">Looking for incidents of the same change…</span>
-        <span v-else-if="candidates.length === 0">No incident shares this series, change range or commit.</span>
+      <span v-if="loading">Looking for incidents of the same problem…</span>
+
+      <section
+        v-if="candidates.length > 0"
+        class="flex flex-col gap-2"
+      >
+        <div class="flex flex-col">
+          <span class="font-medium">Possibly already tracked</span>
+          <span class="text-xs text-gray-500 dark:text-gray-400">Open incidents with the same series, change range or commit as this point.</span>
+        </div>
         <div
           v-for="candidate in candidates"
           :key="candidate.incident.key"
-          class="flex flex-col gap-1.5 rounded border border-gray-200 dark:border-gray-700 p-3"
+          class="flex items-start justify-between gap-3 rounded border border-gray-200 dark:border-gray-700 p-3"
         >
-          <div class="flex items-start justify-between gap-2">
-            <div class="flex flex-col gap-1">
-              <IncidentBadge
-                :incident-key="candidate.incident.key"
-                :status="candidate.incident.status"
-                :health="candidate.incident.health"
-                :severity="candidate.incident.severity"
-                :resolution="candidate.incident.resolution"
-              />
-              <span>{{ candidate.incident.title }}</span>
-            </div>
-            <Button
-              size="small"
-              label="Link"
-              :disabled="busy || candidate.incident.status === 'RESOLVED'"
-              @click="link(candidate.incident.key)"
+          <div class="flex flex-col gap-1">
+            <IncidentBadge
+              :incident-key="candidate.incident.key"
+              :status="candidate.incident.status"
+              :health="candidate.incident.health"
+              :severity="candidate.incident.severity"
+              :resolution="candidate.incident.resolution"
             />
-          </div>
-          <ul class="list-disc ml-5">
-            <li
-              v-for="basis in candidate.basis"
-              :key="basis"
+            <span>{{ candidate.incident.title }}</span>
+            <span
+              v-for="reason in candidate.basis"
+              :key="reason"
+              class="text-xs text-gray-500 dark:text-gray-400"
+              >{{ plainBasis(reason) }}</span
             >
-              {{ basis }}
-            </li>
-          </ul>
-          <span
-            v-if="candidate.differences.length > 0"
-            class="text-xs"
-            >Differs: {{ candidate.differences.join("; ") }}</span
-          >
+            <span
+              v-if="candidate.differences.length > 0"
+              class="text-xs text-gray-500 dark:text-gray-400"
+              >Differs: {{ candidate.differences.map(plainBasis).join("; ") }}</span
+            >
+          </div>
+          <Button
+            size="small"
+            :label="`Add to ${candidate.incident.key}`"
+            :disabled="busy || signal == null || candidate.incident.status === 'RESOLVED'"
+            @click="link(candidate.incident.key)"
+          />
         </div>
       </section>
 
-      <section class="flex flex-col gap-2">
-        <span class="font-medium">Link to an incident by key</span>
+      <section
+        v-if="otherIncidents.length > 0"
+        class="flex flex-col gap-2"
+      >
+        <span class="font-medium">{{ candidates.length > 0 ? "Or add to another open incident" : "Add to an open incident" }}</span>
         <div class="flex gap-2 items-center">
-          <InputText
-            v-model="otherKey"
-            placeholder="QI-12"
-            class="w-32 font-mono"
-          />
           <Select
-            v-model="role"
-            :options="roleOptions"
+            v-model="otherKey"
+            :options="otherIncidents"
             option-label="label"
-            option-value="value"
-            class="w-44"
-          />
-          <InputText
-            v-model="reason"
-            placeholder="Why (optional)"
+            option-value="key"
+            filter
+            placeholder="Find an incident by key or title"
             class="flex-1"
           />
           <Button
             size="small"
-            label="Link"
-            :disabled="busy || !/^QI-[1-9][0-9]*$/.test(otherKey.trim())"
-            @click="link(otherKey.trim())"
+            label="Add"
+            :disabled="busy || signal == null || otherKey == null"
+            @click="otherKey && link(otherKey)"
           />
         </div>
       </section>
 
       <section class="flex flex-col gap-2">
-        <span class="font-medium">New incident</span>
+        <span class="font-medium">{{ candidates.length > 0 || otherIncidents.length > 0 ? "Or open a new incident" : "Open a new incident" }}</span>
         <InputText
           v-model="title"
           placeholder="What changed"
         />
-        <div class="flex gap-2 items-center">
+        <div class="flex items-center gap-3">
           <Select
             v-model="severity"
             :options="severityOptions"
             option-label="label"
             option-value="value"
-            class="w-44"
+            class="w-48"
           />
-          <InputText
-            v-model="ownerTeam"
-            placeholder="Owner team (optional)"
-            class="flex-1"
-          />
+          <span class="flex-1 text-xs text-gray-500 dark:text-gray-400">
+            <template v-if="ownerTeam">Owner team: <span class="font-medium text-gray-700 dark:text-gray-200">{{ ownerTeam }}</span>, from the test's metadata</template>
+            <template v-else>The test's metadata names no owner team</template>
+          </span>
           <Button
             size="small"
-            label="Create"
+            label="Create incident"
             :disabled="busy || title.trim() === '' || signal == null"
             @click="create"
           />
@@ -145,7 +146,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from "vue"
+import { computed, onMounted, ref } from "vue"
 import {
   Candidate,
   ChartPoint,
@@ -154,39 +155,42 @@ import {
   formatValue,
   IncidentsClient,
   incidentLink,
-  LinkRole,
   Observation,
   PerfSignal,
+  plainBasis,
   Severity,
   SEVERITY_LABELS,
 } from "./incidentsApi"
 import IncidentBadge from "./IncidentBadge.vue"
 
-const { point } = defineProps<{ point: ChartPoint }>()
+const { point, ownerTeam } = defineProps<{ point: ChartPoint; ownerTeam: string | null }>()
 const visible = defineModel<boolean>("visible", { required: true })
 const emit = defineEmits<{ linked: [key: string] }>()
+
+/** Below this relative change a point is likely noise: the dialog says so. */
+const SMALL_CHANGE_PERCENT = 5
 
 const client = new IncidentsClient()
 const observation = ref<Observation | null>(null)
 const signal = ref<PerfSignal | null>(null)
 const candidates = ref<Candidate[]>([])
+const openIncidents = ref<{ key: string; label: string }[]>([])
 const loading = ref(true)
 const busy = ref(false)
 const error = ref<string | null>(null)
 const done = ref<{ key: string; text: string } | null>(null)
 
-const otherKey = ref("")
-const role = ref<Exclude<LinkRole, "PRIMARY">>("AFFECTED")
-const roleOptions = [
-  { label: "Affected", value: "AFFECTED" },
-  { label: "Supporting", value: "SUPPORTING" },
-  { label: "Control", value: "CONTROL" },
-]
-const reason = ref("")
+const otherKey = ref<string | null>(null)
 const title = ref("")
 const severity = ref<Severity>("UNRATED")
-const severityOptions = Object.entries(SEVERITY_LABELS).map(([value, label]) => ({ value, label }))
-const ownerTeam = ref("")
+const severityOptions = Object.entries(SEVERITY_LABELS).map(([value, label]) => ({ value, label: `Severity: ${label}` }))
+
+const otherIncidents = computed(() => openIncidents.value.filter((incident) => !candidates.value.some((candidate) => candidate.incident.key === incident.key)))
+const smallChange = computed(() => {
+  const o = observation.value
+  if (o?.before == undefined || o.before.value <= 0) return false
+  return Math.abs((100 * (o.after.value - o.before.value)) / o.before.value) < SMALL_CHANGE_PERCENT
+})
 
 onMounted(async () => {
   try {
@@ -196,8 +200,9 @@ onMounted(async () => {
     title.value = `${o.point.series.metric} of ${o.point.series.project}${delta ? ` changed ${delta}` : ""}`
     const receipt = await client.observe(point)
     signal.value = { type: "PERF_POINT", signalId: receipt.signalId }
-    const found = await client.candidates(signal.value)
+    const [found, open] = await Promise.all([client.candidates(signal.value), client.list()])
     candidates.value = found.items
+    openIncidents.value = open.items.filter((incident) => incident.status !== "RESOLVED").map((incident) => ({ key: incident.key, label: `${incident.key} · ${incident.title}` }))
   } catch (e) {
     error.value = errorText(e)
   } finally {
@@ -223,9 +228,8 @@ function link(key: string) {
   if (current == null) return
   void act(async () => {
     const { etag } = await client.get(key)
-    const body = { signal: current, role: role.value, ...(reason.value.trim() ? { reason: reason.value.trim() } : {}) }
-    await client.write(key, "/signals", body, etag)
-    return { key, text: "Linked to" }
+    await client.write(key, "/signals", { signal: current, role: "AFFECTED" }, etag)
+    return { key, text: "This point is now tracked in" }
   })
 }
 
@@ -238,9 +242,9 @@ function create() {
       kind: "PERF_REGRESSION",
       primary: current,
       severity: severity.value,
-      ...(ownerTeam.value.trim() ? { ownerTeam: ownerTeam.value.trim() } : {}),
+      ...(ownerTeam ? { ownerTeam } : {}),
     })
-    return { key: value.summary.key, text: "Created" }
+    return { key: value.summary.key, text: "Opened" }
   })
 }
 </script>

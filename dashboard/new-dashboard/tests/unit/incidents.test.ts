@@ -3,7 +3,7 @@ import { DBType, InfoData } from "../../src/components/common/sideBar/InfoSideba
 import { AccidentsConfigurator, rangeDays } from "../../src/configurators/accidents/AccidentsConfigurator"
 import { chartPointOf } from "../../src/components/incidents/chartPoint"
 import { actionRequest, emptyForm, offeredActions } from "../../src/components/incidents/incidentActions"
-import { formatDelta, Incident, IncidentApiError, IncidentsClient, Marker } from "../../src/components/incidents/incidentsApi"
+import { formatDelta, Incident, IncidentApiError, IncidentsClient, Marker, plainBasis } from "../../src/components/incidents/incidentsApi"
 import { markerRows } from "../../src/components/incidents/markerRows"
 
 interface Call {
@@ -68,6 +68,12 @@ describe("incidents client", () => {
     const { client, calls } = clientAnswering(200, { items: [] })
     await client.list({ queue: "VERIFYING", q: "1234" })
     expect(calls[0].url).toBe("http://ijperf/api/v1/incidents?queue=VERIFYING&q=1234")
+  })
+})
+
+describe("the reasons of a candidate", () => {
+  it("drop the internal link ids", () => {
+    expect(plainBasis("Same series and an overlapping shift window (link-3)")).toBe("Same series and an overlapping shift window")
   })
 })
 

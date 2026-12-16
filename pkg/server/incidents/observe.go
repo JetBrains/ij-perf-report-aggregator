@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -95,7 +96,8 @@ func manualObservation(p pointRequest, run contract.PointRun, previous *contract
 		Machine: lane, Mode: mode, BuildType: run.BuildType, Unit: unit, Better: better, Statistic: "median",
 	}
 	buildID := strconv.FormatUint(run.BuildID, 10)
-	key := append(series.SeriesKey(), buildID)
+	chart := canonicalChartURL(p.ChartURL, series)
+	key := append(series.SeriesKey(), buildID, chart)
 	o := contract.Observation{
 		SchemaVersion: 1,
 		Source:        "MANUAL",
@@ -103,7 +105,7 @@ func manualObservation(p pointRequest, run contract.PointRun, previous *contract
 		Kind:          "UNKNOWN",
 		Boundary:      "UNKNOWN",
 		After:         contract.Estimate{Value: run.Value, N: 1},
-		ChartURL:      p.ChartURL,
+		ChartURL:      chart,
 	}
 	if previous != nil {
 		previousID := strconv.FormatUint(previous.BuildID, 10)
@@ -116,6 +118,23 @@ func manualObservation(p pointRequest, run contract.PointRun, previous *contract
 	}
 	o.ObservationID = contract.ObservationID("ijperf-manual-", key...)
 	return o
+}
+
+// canonicalChartURL is the page of the point with only the series in its query, in a fixed order: the address a
+// person opened carries the time range, the selected point and other view state, which must not make the same point
+// another observation (Detective refuses a changed body under the same id).
+func canonicalChartURL(raw string, s contract.Series) string {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" {
+		return raw
+	}
+	query := url.Values{}
+	query.Set("project", s.Project)
+	query.Set("measure", s.Metric)
+	query.Set("machine", s.Machine)
+	query.Set("branch", s.Branch)
+	query.Set("mode", s.Mode)
+	return (&url.URL{Scheme: parsed.Scheme, Host: parsed.Host, Path: parsed.Path, RawQuery: query.Encode()}).String()
 }
 
 func kindOf(before, after float64, better string) string {

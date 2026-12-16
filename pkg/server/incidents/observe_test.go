@@ -90,8 +90,11 @@ func TestObserveStoresTheChartPoint(t *testing.T) {
 	assert.Equal(t, contract.Estimate{Value: 100, N: 1}, *o.Before)
 	assert.True(t, strings.HasPrefix(o.ObservationID, "ijperf-manual-"))
 
-	observe(t, producer, pointBody)
-	assert.Equal(t, o.ObservationID, (*stored)[1].ObservationID, "the same point is the same observation")
+	assert.Equal(t, "http://localhost:5175/intellij/testsDev?branch=master&machine=Linux+EC2+C6id.8xlarge+%2832+vCPU+Xeon%2C+64+GB%29&measure=openProject&mode=default&project=petclinic", o.ChartURL)
+
+	otherView := strings.Replace(pointBody, "testsDev?project=petclinic", "testsDev?project=petclinic&point=13&timeRange=3M", 1)
+	observe(t, producer, otherView)
+	assert.Equal(t, o, (*stored)[1], "the same point seen with other view state is the same observation")
 }
 
 func TestObserveWithoutThePreviousRun(t *testing.T) {

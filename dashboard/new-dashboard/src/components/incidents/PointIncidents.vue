@@ -53,6 +53,7 @@
       v-if="showDialog && point"
       v-model:visible="showDialog"
       :point="point"
+      :owner-team="data?.owner.value ?? null"
       @linked="load"
     />
   </div>

@@ -5,7 +5,7 @@ export type IncidentStatus = "NEW" | "ACTIVE" | "VERIFYING" | "RESOLVED"
 export type Health = "FAILING" | "INTERMITTENT" | "QUIET" | "RECOVERED" | "GONE" | "UNKNOWN"
 export type Severity = "UNRATED" | "S1" | "S2" | "S3" | "S4"
 export type Resolution = "FIXED" | "RECOVERED" | "OBSOLETE" | "NOT_A_DEFECT" | "DUPLICATE" | "ACCEPTED_RISK"
-export type LinkRole = "PRIMARY" | "AFFECTED" | "SUPPORTING" | "CONTROL"
+type LinkRole = "PRIMARY" | "AFFECTED" | "SUPPORTING" | "CONTROL"
 export type Queue = "MINE" | "TEAM" | "UNASSIGNED" | "ATTENTION" | "VERIFYING" | "RESOLVED"
 
 export interface Series {
@@ -353,6 +353,11 @@ async function toError(response: Response): Promise<IncidentApiError> {
   } catch {
     return new IncidentApiError(response.status, "error", text || response.statusText)
   }
+}
+
+/** A reason of Detective's matching without the internal link ids it names, e.g. "(link-3)". */
+export function plainBasis(text: string): string {
+  return text.replaceAll(/\s*\(link-\d+\)/g, "").trim()
 }
 
 export function errorText(error: unknown): string {

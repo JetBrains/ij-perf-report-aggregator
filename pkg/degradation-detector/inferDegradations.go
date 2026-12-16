@@ -24,6 +24,7 @@ func InferDegradations(data <-chan QueryResultWithSettings) <-chan DegradationWi
 					if !ignoreBefore.IsZero() && degradation.timestamp < ignoreBefore.UnixMilli() {
 						continue
 					}
+					degradation.run = locateRun(datum.queryResult, degradation)
 					degradationChan <- DegradationWithSettings{Details: degradation, Settings: datum.Settings}
 				}
 				return nil

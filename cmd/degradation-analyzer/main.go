@@ -37,6 +37,14 @@ func main() {
 		degradations := detector.InferDegradations(metricsForDegradation)
 		insertionResults := detector.PostDegradations(client, backendUrl, degradations)
 		filteredResults := detector.FilterErrors(insertionResults)
+		var observations sync.WaitGroup
+		if config, ok := detector.ObservationConfigFromEnv(); ok {
+			forMerge := make(chan detector.DegradationWithSettings, 100)
+			forObservations := make(chan detector.DegradationWithSettings, 100)
+			util.Broadcast(filteredResults, forMerge, forObservations)
+			filteredResults = forMerge
+			observations.Go(func() { detector.PublishObservations(forObservations, client, config) })
+		}
 		mergedResults := detector.MergeDegradations(filteredResults)
 		forSlack := make(chan detector.DegradationWithSettings, 100)
 		forHooks := make(chan detector.DegradationWithSettings, 100)
@@ -45,6 +53,7 @@ func main() {
 		send.Go(func() { detector.SendDegradationsToSlack(forSlack, client) })
 		send.Go(func() { detector.SendDegradationsToHooks(forHooks, client, setting.Hooks()) })
 		send.Wait()
+		observations.Wait()
 	})
 
 	wg.Go(func() {

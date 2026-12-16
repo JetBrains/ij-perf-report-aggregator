@@ -18,6 +18,7 @@ import (
 	"github.com/ClickHouse/ch-go"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/JetBrains/ij-perf-report-aggregator/pkg/server/auth"
+	"github.com/JetBrains/ij-perf-report-aggregator/pkg/server/incidents"
 	"github.com/JetBrains/ij-perf-report-aggregator/pkg/server/mcp"
 	"github.com/JetBrains/ij-perf-report-aggregator/pkg/server/meta"
 	"github.com/JetBrains/ij-perf-report-aggregator/pkg/util"
@@ -91,8 +92,10 @@ func Serve(dbUrl string, natsUrl string) error {
 	router.Use(middleware.AllowContentType("application/octet-stream", "application/json", "application/x-www-form-urlencoded"))
 	router.Use(cors.New(cors.Options{
 		AllowedOrigins: []string{"*"},
-		AllowedMethods: []string{"GET", "POST", "DELETE"},
+		AllowedMethods: []string{"GET", "POST", "PATCH", "DELETE"},
 		AllowedHeaders: []string{"*"},
+		// the incidents API answers its version in ETag, and the dashboard sends it back as If-Match
+		ExposedHeaders: []string{"ETag", "Retry-After"},
 		MaxAge:         50,
 	}).Handler)
 	router.Use(middleware.Heartbeat("/health-check"))
@@ -190,6 +193,9 @@ func Serve(dbUrl string, natsUrl string) error {
 		CI:     strings.TrimSpace(os.Getenv("INCIDENT_CI_ID")),
 	}
 	if err := mcp.Register(dbUrl, router.Handle, measurements); err != nil {
+		return err
+	}
+	if err := registerIncidents(router, authenticator); err != nil {
 		return err
 	}
 
@@ -352,4 +358,29 @@ func shutdownHttpServer(server *http.Server, shutdownTimeout time.Duration) {
 	}
 
 	slog.Info("server is shutdown", "duration", time.Since(start))
+}
+
+// registerIncidents mounts the gateway to Detective's quality incidents when it is configured (incidents.ConfigFromEnv).
+func registerIncidents(router chi.Router, authenticator *auth.Authenticator) error {
+	config, enabled, err := incidents.ConfigFromEnv()
+	if err != nil {
+		return err
+	}
+	slog.Info("quality incidents gateway", "enabled", enabled, "detective", config.DetectiveURL, "localUser", config.LocalUser != "")
+	if !enabled {
+		return nil
+	}
+	handler := incidents.Handler(config, func(r *http.Request) (string, error) {
+		identity, err := authenticator.Authenticate(r)
+		if err != nil {
+			return "", err
+		}
+		if identity.Kind == "space-application" {
+			return "", errors.New("an application cannot act on incidents for a person")
+		}
+		return identity.Name, nil
+	})
+	router.Handle(incidents.Path, handler)
+	router.Handle(incidents.Path+"/*", handler)
+	return nil
 }

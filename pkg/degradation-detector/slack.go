@@ -99,6 +99,11 @@ func (d Degradation) GetRangeStartTime() time.Time {
 }
 
 func (s PerformanceSettings) ChartLink(d TimeRangeProvider) string {
+	return "<" + s.ChartURL(d) + "|See charts>"
+}
+
+// ChartURL is the dashboard page of the series around d, with the point of a degradation selected.
+func (s PerformanceSettings) ChartURL(d TimeRangeProvider) string {
 	build := ""
 	if d, ok := d.(Degradation); ok {
 		build = d.Build
@@ -125,7 +130,7 @@ func (s PerformanceSettings) ChartLink(d TimeRangeProvider) string {
 	}
 	project := strings.Join(escapedProjects, "&project=")
 	measure := strings.Join(escapedMeasurements, "&measure=")
-	return fmt.Sprintf("<https://ij-perf.labs.jb.gg/%s/%s?mode=%s&machine=%s&branch=%s&project=%s&measure=%s&%s&point=%s|See charts>",
+	return fmt.Sprintf("https://ij-perf.labs.jb.gg/%s/%s?mode=%s&machine=%s&branch=%s&project=%s&measure=%s&%s&point=%s",
 		s.ProductLink, testPage, mode, url.QueryEscape(machineGroup), url.QueryEscape(s.Branch), project, measure, getCustomRange(d.GetRangeStartTime(), time.Now()), build)
 }
 

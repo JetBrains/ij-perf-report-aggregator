@@ -21,6 +21,8 @@ type Degradation struct {
 	threshold *Threshold
 	// step is set when a step analysis found the degradation.
 	step *StepChange
+	// run locates Build in the analysed series; InferDegradations sets it for the observations of quality incidents.
+	run *runContext
 }
 
 // Threshold is the limit that a threshold analysis compared, and the number of the latest values of its median.

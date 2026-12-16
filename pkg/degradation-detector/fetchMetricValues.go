@@ -20,6 +20,8 @@ type queryResult struct {
 	values     []int
 	builds     []string
 	buildTypes []string
+	// buildIDs are the TeamCity build ids of the runs: builds itself, except in perfint, where builds are build numbers.
+	buildIDs []string
 }
 
 type QueryResultWithSettings struct {
@@ -118,6 +120,9 @@ func (s PerformanceSettings) query() dataQuery.Query {
 		fields = append(fields, dataQuery.QueryDimension{Name: "tc_build_id"})
 	}
 	fields = append(fields, dataQuery.QueryDimension{Name: "tc_build_type"})
+	if s.Db == "perfint" {
+		fields = append(fields, dataQuery.QueryDimension{Name: "tc_build_id"})
+	}
 
 	query := dataQuery.Query{
 		Database: s.Db,
@@ -171,10 +176,18 @@ func extractDataFromRequest(response []byte) (queryResult, error) {
 	if err != nil {
 		return queryResult{}, fmt.Errorf("failed to convert values: %w", err)
 	}
+	buildIDs := builds
+	if len(data[0]) > 4 {
+		buildIDs, err = SliceToSliceOfString(data[0][4])
+		if err != nil {
+			return queryResult{}, fmt.Errorf("failed to convert values: %w", err)
+		}
+	}
 	return queryResult{
 		timestamps: timestamps,
 		values:     values,
 		builds:     builds,
 		buildTypes: buildTypes,
-	}, err
+		buildIDs:   buildIDs,
+	}, nil
 }

@@ -37,18 +37,37 @@
       <li
         v-for="row in rows"
         :key="row.key"
-        class="flex flex-col gap-0.5"
+        class="flex items-start justify-between gap-2"
       >
-        <IncidentBadge
-          :incident-key="row.key"
-          :status="row.status"
-          :health="row.health"
-          :severity="row.severity"
-          :resolution="row.resolution"
+        <span class="flex flex-col gap-0.5">
+          <IncidentBadge
+            :incident-key="row.key"
+            :status="row.status"
+            :health="row.health"
+            :severity="row.severity"
+            :resolution="row.resolution"
+          />
+          <span class="text-xs">{{ row.note }}</span>
+        </span>
+        <Button
+          v-if="row.status !== 'RESOLVED'"
+          v-tooltip.left="`Remove this point from ${row.key}`"
+          icon="pi pi-times"
+          size="small"
+          text
+          severity="secondary"
+          @click="removing = row.key"
         />
-        <span class="text-xs">{{ row.note }}</span>
       </li>
     </ul>
+    <RemoveFromIncidentDialog
+      v-if="removing && point"
+      :visible="true"
+      :incident-key="removing"
+      :point="point"
+      @update:visible="(shown) => !shown && (removing = null)"
+      @removed="onLinked"
+    />
     <LinkIncidentDialog
       v-if="showDialog && point"
       v-model:visible="showDialog"
@@ -69,6 +88,7 @@ import { errorText, IncidentApiError, IncidentsClient, Marker } from "./incident
 import { markerRows } from "./markerRows"
 import IncidentBadge from "./IncidentBadge.vue"
 import LinkIncidentDialog from "./LinkIncidentDialog.vue"
+import RemoveFromIncidentDialog from "./RemoveFromIncidentDialog.vue"
 
 const { data } = defineProps<{ data: InfoData | null }>()
 
@@ -83,6 +103,7 @@ const error = ref<string | null>(null)
 const markers = ref<Marker[]>([])
 const rows = computed(() => markerRows(markers.value, point.value?.buildId))
 const showDialog = ref(false)
+const removing = ref<string | null>(null)
 
 async function load() {
   const current = point.value
@@ -110,7 +131,7 @@ async function load() {
   }
 }
 
-/** A point that joined an incident gets its pin on the chart and its row here at once. */
+/** A point that joined or left an incident gets or loses its pin on the chart and its row here at once. */
 function onLinked() {
   void load()
   void accidentsConfigurator?.reloadIncidentMarkers()

@@ -101,13 +101,20 @@
       </template>
 
       <template v-if="needsText">
-        <label>{{ action === "RECORD_EVIDENCE" ? "Basis" : "Reason" }}</label>
+        <label>{{ action === "RECORD_EVIDENCE" ? "Basis" : action === "DELETE" ? "Why it should go" : "Reason" }}</label>
         <Textarea
           v-model="form.reason"
           rows="3"
           auto-resize
         />
       </template>
+
+      <span
+        v-if="action === 'DELETE'"
+        class="text-xs"
+      >
+        The incident disappears from the queue, the charts and the search, and its points are free to join another incident. Detective keeps its history.
+      </span>
 
       <span
         v-if="action === 'REQUEST_VERIFICATION'"
@@ -147,7 +154,7 @@ import { errorText, Incident, IncidentsClient, RESOLUTION_LABELS, SEVERITY_LABEL
 
 const { action, incident, etag } = defineProps<{ action: IncidentAction; incident: Incident; etag: string }>()
 const visible = defineModel<boolean>("visible", { required: true })
-const emit = defineEmits<{ done: [result: Versioned<Incident>] }>()
+const emit = defineEmits<{ done: [result: Versioned<Incident>]; deleted: [] }>()
 
 const client = new IncidentsClient()
 const form = ref(emptyForm(incident))
@@ -172,7 +179,12 @@ async function submit() {
   busy.value = true
   error.value = null
   try {
-    emit("done", await client.write(incident.summary.key, request.path, request.body, etag))
+    if (action === "DELETE") {
+      await client.deleteIncident(incident.summary.key, form.value.reason.trim(), etag)
+      emit("deleted")
+    } else {
+      emit("done", await client.write(incident.summary.key, request.path, request.body, etag))
+    }
     visible.value = false
   } catch (e) {
     error.value = errorText(e)

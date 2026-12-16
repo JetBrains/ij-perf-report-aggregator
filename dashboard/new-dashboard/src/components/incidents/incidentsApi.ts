@@ -231,6 +231,9 @@ export class IncidentApiError extends Error {
 }
 
 const GUARD_LABELS: Record<string, string> = {
+  has_evidence: "Recorded evidence keeps the incident: close it instead",
+  has_issues: "A linked issue keeps the incident: close it instead",
+  has_investigations: "An investigation keeps the incident: close it instead",
   status_not_verifying: "Request verification first",
   checks_not_passed: "The recovery checks have not passed yet",
   owner_team_missing: "Set the owner team first",
@@ -302,6 +305,11 @@ export class IncidentsClient {
   async create(body: { title: string; kind: "PERF_REGRESSION"; primary: PerfSignal; severity?: Severity; ownerTeam?: string }): Promise<Versioned<Incident>> {
     const response = await this.send("POST", `/api/v1/incidents`, body)
     return { value: (await response.json()) as Incident, etag: response.headers.get("ETag") ?? "" }
+  }
+
+  /** Deletes an incident opened by mistake: its points are free again, its history stays in Detective. */
+  async deleteIncident(key: string, reason: string, etag: string): Promise<void> {
+    await this.send("POST", `/api/v1/incidents/${encodeURIComponent(key)}/delete`, { reason }, etag)
   }
 
   /** A write on an incident at the version of etag: path is the operation under the incident, "" for an edit. */

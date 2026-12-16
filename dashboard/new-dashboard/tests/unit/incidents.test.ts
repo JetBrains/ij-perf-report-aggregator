@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { DBType, InfoData } from "../../src/components/common/sideBar/InfoSidebar"
 import { AccidentsConfigurator, rangeDays } from "../../src/configurators/accidents/AccidentsConfigurator"
 import { chartPointOf } from "../../src/components/incidents/chartPoint"
-import { actionRequest, emptyForm, offeredActions } from "../../src/components/incidents/incidentActions"
+import { actionRequest, emptyForm, offeredActions, removalPlan } from "../../src/components/incidents/incidentActions"
 import { formatDelta, Incident, IncidentApiError, IncidentsClient, Marker, plainBasis } from "../../src/components/incidents/incidentsApi"
 import { markerRows } from "../../src/components/incidents/markerRows"
 
@@ -219,5 +219,55 @@ describe("incident markers on chart points", () => {
   it("covers a time range in days, at most 400", () => {
     expect(rangeDays("1M", "")).toBe(31)
     expect(rangeDays("all", "")).toBe(400)
+  })
+})
+
+const linkAt = (linkId: string, role: "PRIMARY" | "AFFECTED", buildId: string) => ({
+  linkId,
+  role,
+  signal: { type: "PERF_POINT" as const, signalId: linkId },
+  observation: {
+    observationId: linkId,
+    source: "MANUAL" as const,
+    kind: "REGRESSION" as const,
+    boundary: "EXACT" as const,
+    after: { value: 1, n: 1 },
+    chartUrl: "",
+    point: {
+      series: {
+        instance: "",
+        db: "",
+        table: "",
+        project: "petclinic",
+        metric: "openProject",
+        branch: "",
+        machine: "",
+        mode: "",
+        buildType: "",
+        unit: "ms",
+        better: "LOWER" as const,
+        statistic: "",
+      },
+      run: { ci: "teamcity", buildId, runKey: buildId, observedAt: "" },
+    },
+  },
+})
+
+describe("removing a chart point from an incident", () => {
+  const point = { project: "petclinic", metric: "openProject", buildId: 13 }
+
+  it("detaches a point that only joined", () => {
+    expect(removalPlan(incident({ links: [linkAt("link-1", "PRIMARY", "10"), linkAt("link-2", "AFFECTED", "13")] }), point)).toStrictEqual({ kind: "detach", linkIds: ["link-2"] })
+  })
+
+  it("deletes the incident the point opened when Detective allows it, else closes it", () => {
+    expect(removalPlan(incident({ links: [linkAt("link-1", "PRIMARY", "13")], allowedActions: ["DELETE"] }), point)).toStrictEqual({ kind: "delete" })
+    expect(removalPlan(incident({ links: [linkAt("link-1", "PRIMARY", "13")], allowedActions: ["RESOLVE"] }), point)).toStrictEqual({ kind: "close" })
+    expect(removalPlan(incident({ links: [linkAt("link-1", "PRIMARY", "10")] }), point)).toStrictEqual({ kind: "none" })
+  })
+
+  it("needs a reason to delete", () => {
+    expect(actionRequest("DELETE", emptyForm(incident()), incident())).toStrictEqual({ missing: "Why the incident should go" })
+    expect(actionRequest("DELETE", { ...emptyForm(incident()), reason: "Noise" }, incident())).toStrictEqual({ path: "/delete", body: { reason: "Noise" } })
   })
 })

@@ -50,6 +50,9 @@ IJ Perf is the producer and the gateway of Detective's quality incidents (contra
   `PUT /api/v1/sources/ijperf/investigations/{id}` with the producer token. A bisect is not started from an event:
   it needs the test patterns and commits the chart's Bisect dialog picks. `INCIDENT_DASHBOARD_URL` (default
   `https://ij-perf.labs.jb.gg`) is the base of the analysis links.
+- The point sidebar removes a point from an incident: a point that only joined is detached; the incident a point was
+  opened from is deleted (Detective's `POST /api/v1/incidents/{key}/delete`, allowed until it has evidence, an issue or
+  an investigation; soft, Detective keeps its history), otherwise the dialog sends you to close it in its card.
 - Charts show the incidents of their points as pins (`POST /api/incidents/markers`): violet where an incident saw the
   shift, teal where its recovery check passed, grey once resolved.
 - Observations name the machine by its hardware group, so the detector, chart points and recovery reads agree.

@@ -1,7 +1,7 @@
 import type { Incident, Resolution, Severity } from "./incidentsApi"
 
 /** The actions of an incident card, by the names of the incident's allowedActions. */
-export type IncidentAction = "TAKE" | "ASSIGN" | "EDIT" | "LINK_ISSUE" | "RECORD_EVIDENCE" | "REQUEST_VERIFICATION" | "RESOLVE" | "REOPEN" | "INVESTIGATE"
+export type IncidentAction = "TAKE" | "ASSIGN" | "EDIT" | "LINK_ISSUE" | "RECORD_EVIDENCE" | "REQUEST_VERIFICATION" | "RESOLVE" | "REOPEN" | "INVESTIGATE" | "DELETE"
 
 export const ACTION_LABELS: Record<IncidentAction, string> = {
   TAKE: "Take",
@@ -13,6 +13,7 @@ export const ACTION_LABELS: Record<IncidentAction, string> = {
   RESOLVE: "Resolve",
   REOPEN: "Reopen",
   INVESTIGATE: "Investigate in Detective",
+  DELETE: "Delete incident",
 }
 
 /** The actions to offer, in the order of the card, of those the incident allows. */
@@ -103,6 +104,9 @@ export function actionRequest(action: IncidentAction, form: ActionForm, incident
       return { path: "/transitions", body: { to: "ACTIVE", reason } }
     case "INVESTIGATE":
       return { path: "/investigations", body: { operation: "INVESTIGATE", linkId: primaryLinkId(incident) } }
+    case "DELETE":
+      if (reason === "") return { missing: "Why the incident should go" }
+      return { path: "/delete", body: { reason } }
     default:
       return { missing: `Unknown action ${String(action)}` }
   }
@@ -147,4 +151,22 @@ function resolveRequest(form: ActionForm, incident: Incident): { path: string; b
     body["reviewAt"] = new Date(form.reviewAt).toISOString()
   }
   return { path: "/transitions", body }
+}
+
+/** What removing a chart point from an incident does: detach the point's links, delete the incident it opened, or nothing. */
+export type RemovalPlan = { kind: "detach"; linkIds: string[] } | { kind: "delete" } | { kind: "close" } | { kind: "none" }
+
+/**
+ * The removal of the point (project, metric, build) from the incident. A point that only joined is detached; the point
+ * an incident was opened from takes the incident with it, so it is deleted when Detective allows it and closed otherwise.
+ */
+export function removalPlan(incident: Incident, point: { project: string; metric: string; buildId: number }): RemovalPlan {
+  const ofPoint = incident.links.filter((link) => {
+    const o = link.observation
+    return o != undefined && o.point.run.buildId === String(point.buildId) && o.point.series.project === point.project && o.point.series.metric === point.metric
+  })
+  if (ofPoint.length === 0) return { kind: "none" }
+  const detachable = ofPoint.filter((link) => link.role !== "PRIMARY")
+  if (detachable.length === ofPoint.length) return { kind: "detach", linkIds: detachable.map((link) => link.linkId) }
+  return incident.allowedActions?.includes("DELETE") ? { kind: "delete" } : { kind: "close" }
 }

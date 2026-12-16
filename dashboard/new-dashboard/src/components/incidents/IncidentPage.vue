@@ -52,6 +52,7 @@
           :label="ACTION_LABELS[action]"
           size="small"
           :outlined="action !== 'RESOLVE' || current.value.proposedResolution == null"
+          :severity="action === 'DELETE' ? 'danger' : undefined"
           @click="openAction = action"
         />
       </div>
@@ -131,6 +132,7 @@
         :etag="current.etag"
         @update:visible="(shown) => !shown && (openAction = null)"
         @done="applied"
+        @deleted="router.push(INCIDENTS_ROUTE)"
       />
     </template>
   </div>
@@ -138,6 +140,7 @@
 
 <script setup lang="ts">
 import { ref, watch } from "vue"
+import { useRouter } from "vue-router"
 import { ACTION_LABELS, IncidentAction, offeredActions } from "./incidentActions"
 import { Activity, errorText, Incident, IncidentsClient, INCIDENTS_ROUTE, Versioned } from "./incidentsApi"
 import IncidentActionDialog from "./IncidentActionDialog.vue"
@@ -146,6 +149,7 @@ import IncidentSignals from "./IncidentSignals.vue"
 
 const { incidentKey } = defineProps<{ incidentKey: string }>()
 
+const router = useRouter()
 const client = new IncidentsClient()
 const current = ref<Versioned<Incident> | null>(null)
 const history = ref<Activity[]>([])

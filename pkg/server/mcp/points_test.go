@@ -56,3 +56,26 @@ func TestPointRunsRefuseAnUnknownTable(t *testing.T) {
 		t.Fatal("want an error for an unknown table")
 	}
 }
+
+func TestChartLanesListTheDistinctLanesOfTheProjects(t *testing.T) {
+	t.Parallel()
+	db := &fakeDriver{}
+	db.push(fakeQueryResult{
+		verify: func(sql string, args []any) error {
+			for _, want := range []string{"select distinct", "from perfint.idea", "project in (?,?)", "toString(mode)", "generated_time > toDateTime(?)"} {
+				if !strings.Contains(sql, want) {
+					return fmt.Errorf("sql lacks %q: %s", want, sql)
+				}
+			}
+			return nil
+		},
+		rows: [][]any{{"petclinic", "master", "linux-01", "", "Idea_Open"}},
+	})
+	lanes, err := newTestService(db, recoveryTables).chartLanes(context.Background(), "perfint", "idea", []string{"petclinic", "kotlin"}, time.Unix(1765000000, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lanes) != 1 || lanes[0].Machine != "linux-01" || lanes[0].BuildType != "Idea_Open" {
+		t.Fatalf("lanes %+v", lanes)
+	}
+}

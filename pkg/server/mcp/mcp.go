@@ -42,8 +42,8 @@ type chRows interface {
 // and mounts the Streamable HTTP handler at /api/mcp (and /api/mcp/* for session
 // continuation) on the given handle function. The /api/ prefix matches the
 // existing ingress routing used by the deployed backend. The same service serves MeasurementsPath, the recovery
-// reads of quality incidents, to the callers of measurements, and returns the lookup of a chart point's runs.
-func Register(dbUrl string, handle func(string, http.Handler), measurements MeasurementsConfig) (incidents.RunLookup, error) {
+// reads of quality incidents, to the callers of measurements, and returns the reads the incidents gateway needs.
+func Register(dbUrl string, handle func(string, http.Handler), measurements MeasurementsConfig) (incidents.Lookups, error) {
 	conn, err := clickhouse.Open(&clickhouse.Options{
 		Addr: []string{dbUrl},
 		Auth: clickhouse.Auth{Database: "system"},
@@ -56,7 +56,7 @@ func Register(dbUrl string, handle func(string, http.Handler), measurements Meas
 		ConnMaxLifetime: time.Hour,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("mcp: open clickhouse: %w", err)
+		return incidents.Lookups{}, fmt.Errorf("mcp: open clickhouse: %w", err)
 	}
 	s := newService(driverConnAdapter{conn: conn})
 	server := s.buildServer()
@@ -71,7 +71,7 @@ func Register(dbUrl string, handle func(string, http.Handler), measurements Meas
 	handle("/api/mcp", handler)
 	handle("/api/mcp/*", handler)
 	handle(MeasurementsPath, s.measurementsHandler(measurements))
-	return s.pointRuns, nil
+	return incidents.Lookups{Runs: s.pointRuns, Lanes: s.chartLanes}, nil
 }
 
 type service struct {

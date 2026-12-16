@@ -335,7 +335,13 @@ if (machineFilters.length > 0 && machineConfigurator != null) {
 
 const configurators: DataQueryConfigurator[] = [serverConfigurator, timeRangeConfigurator, triggeredByConfigurator]
 if (!withoutAccidents) {
-  const accidentsConfigurator = new AccidentsConfiguratorForTests(serverConfigurator.serverUrl, scenarioConfigurator.selected, measureConfigurator.selected, timeRangeConfigurator)
+  const accidentsConfigurator = new AccidentsConfiguratorForTests(
+    serverConfigurator.serverUrl,
+    scenarioConfigurator.selected,
+    measureConfigurator.selected,
+    timeRangeConfigurator,
+    { db: serverConfigurator.db, table: serverConfigurator.table }
+  )
   provide(accidentsConfiguratorKey, accidentsConfigurator)
 }
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
-import type { InfoData } from "../../src/components/common/sideBar/InfoSidebar"
+import { DBType, InfoData } from "../../src/components/common/sideBar/InfoSidebar"
+import { AccidentsConfigurator, rangeDays } from "../../src/configurators/accidents/AccidentsConfigurator"
 import { chartPointOf } from "../../src/components/incidents/chartPoint"
 import { actionRequest, emptyForm, offeredActions } from "../../src/components/incidents/incidentActions"
 import { formatDelta, Incident, IncidentApiError, IncidentsClient, Marker } from "../../src/components/incidents/incidentsApi"
@@ -171,5 +172,45 @@ describe("incident actions", () => {
     const form = { ...emptyForm(incident()), severity: "S2" as const, reason: "Startup" }
     expect(actionRequest("EDIT", form, incident())).toStrictEqual({ path: "", body: { severity: "S2", reason: "Startup" } })
     expect(actionRequest("EDIT", { ...emptyForm(incident()), reason: "x" }, incident())).toStrictEqual({ missing: "A change" })
+  })
+})
+
+class TestAccidents extends AccidentsConfigurator {
+  constructor(dbType: DBType) {
+    super()
+    this.dbType = dbType
+  }
+
+  protected getAccidentUrl(): string {
+    return ""
+  }
+}
+
+describe("incident markers on chart points", () => {
+  const marker = {
+    project: "petclinic",
+    metric: "openProject",
+    buildId: "13",
+    buildNumber: "253.101",
+    observedAt: "",
+    key: "QI-1",
+    status: "ACTIVE",
+    health: "FAILING",
+    role: "PRIMARY",
+    markerKind: "OBSERVATION",
+  } as const
+
+  it("finds the marker of a point by project, metric and build", () => {
+    const accidents = new TestAccidents(DBType.INTELLIJ_DEV)
+    accidents.incidentMarkers.value = new Map([["petclinic/openProject_13", [marker]]])
+    const point = ["0", "0", "openProject", "0", "0", "13", "petclinic"]
+    expect(accidents.getIncidentMarkers(point)).toStrictEqual([marker])
+    expect(accidents.getIncidentMarkers(["0", "0", "openProject", "0", "0", "14", "petclinic"])).toStrictEqual([])
+    expect(accidents.getIncidentMarkers(null)).toStrictEqual([])
+  })
+
+  it("covers a time range in days, at most 400", () => {
+    expect(rangeDays("1M", "")).toBe(31)
+    expect(rangeDays("all", "")).toBe(400)
   })
 })

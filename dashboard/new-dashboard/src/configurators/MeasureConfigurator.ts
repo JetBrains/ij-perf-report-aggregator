@@ -35,6 +35,7 @@ import { resolveSeriesStyles, splitSeriesName } from "../components/charts/serie
 import { HOVER_GROUP_KEY } from "../components/charts/hoverFade"
 import { MAIN_METRICS, MAIN_METRICS_SET } from "../util/mainMetrics"
 import { Accident, AccidentKind, AccidentsConfigurator } from "./accidents/AccidentsConfigurator"
+import type { ChartMarker } from "../components/incidents/incidentsApi"
 import { getMedianScale, scaleToMedian } from "../components/settings/transforms/scaling"
 import { exponentialSmoothingWithAlphaInference } from "../components/settings/transforms/smoothing"
 import { createComponentState, updateComponentState } from "./componentState"
@@ -395,6 +396,10 @@ function getItemStyleForSeries(accidentConfigurator: AccidentsConfigurator | nul
       }
       const accidents = accidentConfigurator?.getAccidents(seriesIndex.value as string[])
       if (accidents == null || accidents.length === 0) {
+        const incidentColor = getIncidentColor(accidentConfigurator?.getIncidentMarkers(seriesIndex.value as string[]) ?? [])
+        if (incidentColor != null) {
+          return incidentColor
+        }
         const classification = detectedChanges.get(JSON.stringify(seriesIndex.value))?.classification
         if (classification == ChangePointClassification.DEGRADATION) {
           return "#cc0000"
@@ -704,7 +709,7 @@ async function configureChart(
         symbolSize(value: string[]): number {
           const symbolSize = symbolOptions.symbolSize ?? (chartType === "line" ? Math.min((10 * 1000) / seriesData[0].length, 7) : 10)
           const accidents = accidentsConfigurator?.getAccidents(value) ?? null
-          if (isValueShouldBeMarkedWithPin(accidents)) {
+          if (isValueShouldBeMarkedWithPin(accidents) || hasIncident(accidentsConfigurator, value)) {
             return symbolSize * 4
           }
           if (isChangeDetected(detectedChanges, value)) {
@@ -721,7 +726,7 @@ async function configureChart(
         },
         symbol(value: string[]) {
           const accidents = accidentsConfigurator?.getAccidents(value) ?? null
-          if (isValueShouldBeMarkedWithPin(accidents)) {
+          if (isValueShouldBeMarkedWithPin(accidents) || hasIncident(accidentsConfigurator, value)) {
             return "pin"
           }
           if (isChangeDetected(detectedChanges, value)) {
@@ -829,6 +834,17 @@ async function configureChart(
     ],
     series: series as LineSeriesOption,
   }
+}
+
+function hasIncident(accidentsConfigurator: AccidentsConfigurator | null, value: string[]): boolean {
+  return (accidentsConfigurator?.getIncidentMarkers(value).length ?? 0) > 0
+}
+
+/** The pin of a quality incident: violet where it saw the shift, teal where its recovery check passed, grey once resolved. */
+function getIncidentColor(markers: ChartMarker[]): ZRColor | null {
+  if (markers.length === 0) return null
+  if (markers.some((marker) => marker.markerKind === "RECOVERY")) return "#0d9488"
+  return markers.every((marker) => marker.status === "RESOLVED") ? "#a3a3a3" : "#7c3aed"
 }
 
 function isValueShouldBeMarkedWithPin(accidents: Accident[] | null): boolean {

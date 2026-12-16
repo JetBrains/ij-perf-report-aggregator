@@ -3,6 +3,19 @@ import { DBType } from "../../components/common/sideBar/InfoSidebar"
 import { ServerWithCompressConfigurator } from "../ServerWithCompressConfigurator"
 import { TimeRange } from "../TimeRangeConfigurator"
 import { useUserStore } from "../../shared/useUserStore"
+import { ChartMarker, IncidentApiError, IncidentsClient } from "../../components/incidents/incidentsApi"
+
+/** The table whose lines carry the markers of quality incidents. */
+export interface IncidentTable {
+  db: string
+  table: string
+}
+
+/** The projects and metrics of a chart's lines. */
+export interface ChartLines {
+  projects: string[]
+  metrics: string[]
+}
 
 class AccidentFromServer {
   constructor(
@@ -41,7 +54,10 @@ export class Accident {
 
 export abstract class AccidentsConfigurator {
   readonly value: Ref<Map<string, Accident[]> | undefined> = ref()
+  /** The markers of quality incidents by point, set before value so that one chart update shows both. */
+  readonly incidentMarkers: Ref<Map<string, ChartMarker[]>> = ref(new Map())
   protected dbType: DBType = DBType.UNKNOWN
+  protected incidentTable: IncidentTable | null = null
 
   protected abstract getAccidentUrl(): string
 
@@ -141,22 +157,28 @@ export abstract class AccidentsConfigurator {
     })
   }
 
+  /** The build of a chart point and its keys: by project, and by project and metric. */
+  private pointKeys(value: string[] | number[]): { build: string; key: string; keyWithMetric: string } {
+    let build = ""
+    if (this.dbType == DBType.INTELLIJ) {
+      build = value[10] == 0 ? `${value[8]}.${value[9]}` : `${value[8]}.${value[9]}.${value[10]}`
+    }
+    if (this.dbType == DBType.INTELLIJ_DEV || this.dbType == DBType.PERF_UNIT_TESTS || this.dbType == DBType.BAZEL || this.dbType == DBType.DIOGEN) {
+      build = `${value[5]}`
+    }
+    return { build, key: `${value[6]}_${build}`, keyWithMetric: `${value[6]}/${value[2]}_${build}` }
+  }
+
+  /** The incident markers at a chart point. */
+  public getIncidentMarkers(value: string[] | number[] | null): ChartMarker[] {
+    if (value == null || this.incidentMarkers.value.size === 0) return []
+    return this.incidentMarkers.value.get(this.pointKeys(value).keyWithMetric) ?? []
+  }
+
   public getAccidents(value: string[] | number[] | null): Accident[] | null {
     const accidents = this.value.value
     if (accidents != undefined && value != null) {
-      let build = ""
-      let key = ""
-      let keyWithMetric = ""
-      if (this.dbType == DBType.INTELLIJ) {
-        build = value[10] == 0 ? `${value[8]}.${value[9]}` : `${value[8]}.${value[9]}.${value[10]}`
-        key = `${value[6]}_${build}`
-        keyWithMetric = `${value[6]}/${value[2]}_${build}`
-      }
-      if (this.dbType == DBType.INTELLIJ_DEV || this.dbType == DBType.PERF_UNIT_TESTS || this.dbType == DBType.BAZEL || this.dbType == DBType.DIOGEN) {
-        build = `${value[5]}`
-        key = `${value[6]}_${build}`
-        keyWithMetric = `${value[6]}/${value[2]}_${build}`
-      }
+      const { build, key, keyWithMetric } = this.pointKeys(value)
       const buildAccident = accidents.get(`_${build}`) ?? []
       const testAccident = accidents.get(key) ?? []
       const metricAccident = accidents.get(keyWithMetric) ?? []
@@ -191,18 +213,39 @@ export abstract class AccidentsConfigurator {
     return projectAndMetrics
   }
 
-  protected loadAccidents(tests: string[], timeRange: TimeRange, customRange: string): void {
+  protected loadAccidents(tests: string[], timeRange: TimeRange, customRange: string, lines?: ChartLines): void {
     // "custom" is selected before a range is picked; keep the current accidents until there is one
     if (timeRange === "custom" && customRange === "") {
       return
     }
-    this.getAccidentsFromMetaDb(tests, timeRange, customRange)
-      .then((value) => {
+    Promise.all([this.getAccidentsFromMetaDb(tests, timeRange, customRange), this.fetchIncidentMarkers(lines, timeRange, customRange)])
+      .then(([value, markers]) => {
+        this.incidentMarkers.value = markers
         this.value.value = value
       })
       .catch((error: unknown) => {
         console.error(error)
       })
+  }
+
+  /** The incident markers of the lines by point key; none without an incident table, or when the gateway is off. */
+  private async fetchIncidentMarkers(lines: ChartLines | undefined, timeRange: TimeRange, customRange: string): Promise<Map<string, ChartMarker[]>> {
+    const markers = new Map<string, ChartMarker[]>()
+    const table = this.incidentTable
+    if (table == null || lines == undefined || lines.projects.length === 0 || lines.metrics.length === 0) return markers
+    try {
+      const page = await new IncidentsClient().chartMarkers({ ...table, ...lines, days: rangeDays(timeRange, customRange) })
+      for (const marker of page.items) {
+        const build = this.dbType == DBType.INTELLIJ ? (marker.buildNumber ?? marker.buildId) : marker.buildId
+        const key = `${marker.project}/${marker.metric}_${build}`
+        markers.set(key, [...(markers.get(key) ?? []), marker])
+      }
+    } catch (error) {
+      if (!(error instanceof IncidentApiError && (error.status === 404 || error.status === 401))) {
+        console.error(error)
+      }
+    }
+    return markers
   }
 
   private async getAccidentsFromMetaDb(tests: string[], timeRange: TimeRange, customRange: string): Promise<Map<string, Accident[]>> {
@@ -250,6 +293,16 @@ function intervalToPostgresInterval(interval: TimeRange, customRange: string): s
     return days.toString() + " DAYS"
   }
   return intervalMapping[interval]
+}
+
+/** The days a time range covers, for the incident markers; at most the 400 the gateway takes. */
+export function rangeDays(timeRange: TimeRange, customRange: string): number {
+  if (customRange != "") {
+    const delimiter = customRange.indexOf(":")
+    return Math.min(400, Math.ceil(delimiter > 0 ? getDaysDifference(customRange.slice(0, delimiter)) : 365) + 1)
+  }
+  const days: Record<TimeRange, number> = { "1w": 7, "2w": 14, "1M": 31, "3M": 92, "1y": 366, all: 400, custom: 400 }
+  return days[timeRange]
 }
 
 function getDaysDifference(dateString: string) {

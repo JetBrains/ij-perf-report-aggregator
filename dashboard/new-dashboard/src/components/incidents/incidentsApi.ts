@@ -188,6 +188,22 @@ export interface ChartPoint {
   chartUrl: string
 }
 
+/** A marker of Detective on a chart line, located by project and metric (POST /api/incidents/markers). */
+export interface ChartMarker {
+  project: string
+  metric: string
+  buildId: string
+  buildNumber?: string
+  observedAt: string
+  key: string
+  status: IncidentStatus
+  health: Health
+  role: LinkRole
+  markerKind: Marker["markerKind"]
+  severity?: Severity
+  resolution?: Resolution
+}
+
 /** A refusal of the incidents API: the contract's Error with its HTTP status. */
 export class IncidentApiError extends Error {
   constructor(
@@ -271,6 +287,11 @@ export class IncidentsClient {
   /** Registers the point as a MANUAL observation; its signal can open or join an incident. */
   observe(point: ChartPoint): Promise<Receipt> {
     return this.post(`/api/incidents/observe`, point)
+  }
+
+  /** The incident markers of a chart's lines; IJ Perf resolves their series. */
+  chartMarkers(request: { db: string; table: string; projects: string[]; metrics: string[]; days: number }): Promise<{ items: ChartMarker[] }> {
+    return this.post(`/api/incidents/markers`, request)
   }
 
   /** The observation of the point without storing it: its series as Detective names it. */

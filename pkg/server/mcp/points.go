@@ -59,3 +59,47 @@ func (s *service) pointRuns(ctx context.Context, q incidents.PointQuery) (map[ui
 	}
 	return out, rows.Err()
 }
+
+// maxLanes bounds the distinct lanes a chart's markers ask about: every run of an AWS pool is another agent.
+const maxLanes = 5000
+
+// chartLanes lists the distinct (project, branch, machine, mode, build type) of projects since a time.
+func (s *service) chartLanes(ctx context.Context, db, table string, projects []string, since time.Time) ([]incidents.ChartLane, error) {
+	if len(projects) == 0 {
+		return nil, nil
+	}
+	tables, err := s.resolveTables(ctx, db, table)
+	if err != nil {
+		return nil, err
+	}
+	ref := tables[0]
+	if !ref.HasBuildType {
+		return nil, fmt.Errorf("%s.%s has no tc_build_type", ref.Database, ref.Table)
+	}
+	mode := "''"
+	if ref.HasMode {
+		mode = "toString(mode)"
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(projects)), ",")
+	query := fmt.Sprintf("select distinct toString(project), toString(branch), toString(machine), %s, toString(tc_build_type) from %s.%s "+
+		"where project in (%s) and generated_time > toDateTime(?) limit %d", mode, ref.Database, ref.Table, placeholders, maxLanes)
+	args := make([]any, 0, len(projects)+1)
+	for _, project := range projects {
+		args = append(args, project)
+	}
+	args = append(args, since.Unix())
+	rows, err := s.db.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query %s.%s: %w", ref.Database, ref.Table, err)
+	}
+	defer rows.Close()
+	var lanes []incidents.ChartLane
+	for rows.Next() {
+		var lane incidents.ChartLane
+		if err := rows.Scan(&lane.Project, &lane.Branch, &lane.Machine, &lane.Mode, &lane.BuildType); err != nil {
+			return nil, fmt.Errorf("scan: %w", err)
+		}
+		lanes = append(lanes, lane)
+	}
+	return lanes, rows.Err()
+}

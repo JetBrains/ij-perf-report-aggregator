@@ -129,7 +129,10 @@ if (testModeConfigurator != null) {
 const machineConfigurator = initialMachine == null ? undefined : new MachineConfigurator(serverConfigurator, persistenceForDashboard, machineFilters)
 const triggeredByConfigurator = privateBuildConfigurator(serverConfigurator, persistenceForDashboard, filters)
 
-const accidentsConfigurator = new AccidentsConfiguratorForDashboard(serverConfigurator.serverUrl, charts, timeRangeConfigurator)
+const accidentsConfigurator = new AccidentsConfiguratorForDashboard(serverConfigurator.serverUrl, charts, timeRangeConfigurator, {
+  db: serverConfigurator.db,
+  table: serverConfigurator.table,
+})
 provide(accidentsConfiguratorKey, accidentsConfigurator)
 
 const dashboardConfigurators = [timeRangeConfigurator, triggeredByConfigurator] as FilterConfigurator[]

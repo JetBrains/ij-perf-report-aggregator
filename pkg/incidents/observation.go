@@ -191,3 +191,21 @@ type PointRun struct {
 
 // RunLookup reads the runs of a point from IJ Perf's measurements, by build id.
 type RunLookup func(ctx context.Context, q PointQuery) (map[uint64]PointRun, error)
+
+// ChartLane is a line of a chart as IJ Perf stores it: the run fields that, with a metric, make a series.
+type ChartLane struct {
+	Project   string
+	Branch    string
+	Machine   string
+	Mode      string
+	BuildType string
+}
+
+// LaneLookup lists the lanes of projects in a table since a time.
+type LaneLookup func(ctx context.Context, db, table string, projects []string, since time.Time) ([]ChartLane, error)
+
+// Lookups are the reads of IJ Perf's measurements the incidents gateway needs.
+type Lookups struct {
+	Runs  RunLookup
+	Lanes LaneLookup
+}

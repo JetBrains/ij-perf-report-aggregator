@@ -193,11 +193,11 @@ func Serve(dbUrl string, natsUrl string) error {
 		Tokens: strings.Split(os.Getenv("INCIDENT_RECOVERY_TOKENS"), ","),
 		CI:     strings.TrimSpace(os.Getenv("INCIDENT_CI_ID")),
 	}
-	runLookup, err := mcp.Register(dbUrl, router.Handle, measurements)
+	lookups, err := mcp.Register(dbUrl, router.Handle, measurements)
 	if err != nil {
 		return err
 	}
-	if err := registerIncidents(router, authenticator, runLookup); err != nil {
+	if err := registerIncidents(router, authenticator, lookups); err != nil {
 		return err
 	}
 
@@ -363,7 +363,7 @@ func shutdownHttpServer(server *http.Server, shutdownTimeout time.Duration) {
 }
 
 // registerIncidents mounts the gateway to Detective's quality incidents when it is configured (incidents.ConfigFromEnv).
-func registerIncidents(router chi.Router, authenticator *auth.Authenticator, runs contract.RunLookup) error {
+func registerIncidents(router chi.Router, authenticator *auth.Authenticator, lookups contract.Lookups) error {
 	config, enabled, err := incidents.ConfigFromEnv()
 	if err != nil {
 		return err
@@ -386,8 +386,9 @@ func registerIncidents(router chi.Router, authenticator *auth.Authenticator, run
 	router.Handle(incidents.Path, handler)
 	router.Handle(incidents.Path+"/*", handler)
 	if producer, ok := contract.ProducerFromEnv(); ok {
-		router.Handle(incidents.ObservePath, incidents.ObserveHandler(config, producer, runs, identify))
-		router.Handle(incidents.PointPath, incidents.PointHandler(config, producer, runs, identify))
+		router.Handle(incidents.ObservePath, incidents.ObserveHandler(config, producer, lookups.Runs, identify))
+		router.Handle(incidents.PointPath, incidents.PointHandler(config, producer, lookups.Runs, identify))
+		router.Handle(incidents.MarkersPath, incidents.MarkersHandler(config, producer, lookups.Lanes, identify))
 	}
 	return nil
 }

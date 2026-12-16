@@ -4,6 +4,7 @@ package incidents
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -19,6 +20,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	contract "github.com/JetBrains/ij-perf-report-aggregator/pkg/incidents"
 )
 
 // Path is the prefix of the user operations of the contract; Detective serves the same paths.
@@ -96,12 +99,7 @@ var errNoPerson = errors.New("sign in to act on incidents")
 
 // Handler serves the user operations by calling Detective for the person that identify names.
 func Handler(config Config, identify Identify) http.Handler {
-	if config.Client == nil {
-		config.Client = &http.Client{Timeout: 30 * time.Second}
-	}
-	if config.Now == nil {
-		config.Now = time.Now
-	}
+	config = config.withDefaults()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodPost && r.Method != http.MethodPatch {
 			w.Header().Set("Allow", "GET, POST, PATCH")
@@ -191,6 +189,42 @@ func forward(w http.ResponseWriter, r *http.Request, config Config, person strin
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(resp.StatusCode)
 	_, _ = io.Copy(w, resp.Body)
+}
+
+func (c Config) withDefaults() Config {
+	if c.Client == nil {
+		c.Client = &http.Client{Timeout: 30 * time.Second}
+	}
+	if c.Now == nil {
+		c.Now = time.Now
+	}
+	return c
+}
+
+// call sends body as JSON to Detective's path for person and decodes a 2xx answer into out; a refusal is a
+// *contract.StatusError.
+func (c Config) call(ctx context.Context, method, path, person string, body, out any) error {
+	data, err := json.Marshal(body)
+	if err != nil {
+		return fmt.Errorf("marshal: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.DetectiveURL+path, bytes.NewReader(data))
+	if err != nil {
+		return fmt.Errorf("request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+c.Token)
+	req.Header.Set("X-Actor-Assertion", c.assertion(person))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.Client.Do(req)
+	if err != nil {
+		return fmt.Errorf("send: %w", err)
+	}
+	defer resp.Body.Close()
+	answer, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if resp.StatusCode >= 300 {
+		return &contract.StatusError{Status: resp.StatusCode, Body: answer}
+	}
+	return json.Unmarshal(answer, out)
 }
 
 // assertion is the compact JWS Detective verifies: HS256 over the issuer, audience, person, roles and a short lifetime.

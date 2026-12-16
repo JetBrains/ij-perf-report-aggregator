@@ -2,19 +2,25 @@ import { Chart } from "../../components/charts/DashboardCharts"
 import { combineLatest } from "../rxjs"
 import { TimeRangeConfigurator } from "../TimeRangeConfigurator"
 import { dbTypeStore } from "../../shared/dbTypes"
-import { AccidentsConfigurator } from "./AccidentsConfigurator"
+import { AccidentsConfigurator, IncidentTable } from "./AccidentsConfigurator"
 
 export class AccidentsConfiguratorForDashboard extends AccidentsConfigurator {
   constructor(
     private readonly serverUrl: string,
     charts: Chart[] | null,
-    timeRangeConfigurator: TimeRangeConfigurator
+    timeRangeConfigurator: TimeRangeConfigurator,
+    incidentTable: IncidentTable | null = null
   ) {
     super()
     this.dbType = dbTypeStore().dbType
+    this.incidentTable = incidentTable
     const tests = this.getProjectAndProjectWithMetrics(charts)
+    const lines = {
+      projects: [...new Set(charts?.flatMap((chart) => chart.projects))],
+      metrics: [...new Set(charts?.flatMap((chart) => (Array.isArray(chart.definition.measure) ? chart.definition.measure : [chart.definition.measure])))],
+    }
     combineLatest([timeRangeConfigurator.createObservable()]).subscribe(([[timeRange, customRange]]) => {
-      this.loadAccidents(tests, timeRange, customRange)
+      this.loadAccidents(tests, timeRange, customRange, lines)
     })
   }
 

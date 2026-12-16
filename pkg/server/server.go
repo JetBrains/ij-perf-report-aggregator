@@ -387,6 +387,7 @@ func registerIncidents(router chi.Router, authenticator *auth.Authenticator, run
 	router.Handle(incidents.Path+"/*", handler)
 	if producer, ok := contract.ProducerFromEnv(); ok {
 		router.Handle(incidents.ObservePath, incidents.ObserveHandler(config, producer, runs, identify))
+		router.Handle(incidents.PointPath, incidents.PointHandler(config, producer, runs, identify))
 	}
 	return nil
 }

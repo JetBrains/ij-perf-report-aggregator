@@ -16,6 +16,10 @@ import (
 // incident: the contract stores observations only with a producer token, which the dashboard does not have.
 const ObservePath = "/api/incidents/observe"
 
+// PointPath answers the observation ObservePath would store, without storing it: the series of a chart point as
+// Detective names it, for its markers.
+const PointPath = "/api/incidents/point"
+
 // pointRequest names the point of a chart: its series on the machine of the run, the build and the build before it.
 // The values come from IJ Perf's measurements, not from the request.
 type pointRequest struct {
@@ -127,6 +131,34 @@ func kindOf(before, after float64, better string) string {
 
 // ObserveHandler stores the point of the request as a MANUAL observation and answers Detective's receipt.
 func ObserveHandler(config Config, producer contract.Producer, runs contract.RunLookup, identify Identify) http.Handler {
+	return pointHandler(config, producer, runs, identify, func(w http.ResponseWriter, r *http.Request, person string, o contract.Observation) {
+		receipt, err := producer.Put(r.Context(), o)
+		if statusError, isStatus := errors.AsType[*contract.StatusError](err); isStatus {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(statusError.Status)
+			_, _ = w.Write(statusError.Body)
+			return
+		}
+		if err != nil {
+			slog.Warn("incidents: cannot store the observation", "error", err, "person", person)
+			writeError(w, http.StatusServiceUnavailable, "unavailable", "Detective is unavailable")
+			return
+		}
+		slog.Info("incidents: point observed", "person", person, "observation", receipt.ObservationID, "signal", receipt.SignalID)
+		writeJSON(w, receipt)
+	})
+}
+
+// PointHandler answers the observation of the point of the request without storing it.
+func PointHandler(config Config, producer contract.Producer, runs contract.RunLookup, identify Identify) http.Handler {
+	return pointHandler(config, producer, runs, identify, func(w http.ResponseWriter, _ *http.Request, _ string, o contract.Observation) {
+		writeJSON(w, o)
+	})
+}
+
+func pointHandler(config Config, producer contract.Producer, runs contract.RunLookup, identify Identify,
+	answer func(http.ResponseWriter, *http.Request, string, contract.Observation),
+) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", http.MethodPost)
@@ -156,23 +188,14 @@ func ObserveHandler(config Config, producer contract.Producer, runs contract.Run
 		if p, ok := found[point.PreviousBuildID]; ok && point.PreviousBuildID != 0 {
 			previous = &p
 		}
-		observation := manualObservation(point, run, previous, producer)
-		receipt, err := producer.Put(r.Context(), observation)
-		if statusError, isStatus := errors.AsType[*contract.StatusError](err); isStatus {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(statusError.Status)
-			_, _ = w.Write(statusError.Body)
-			return
-		}
-		if err != nil {
-			slog.Warn("incidents: cannot store the observation", "error", err, "person", person)
-			writeError(w, http.StatusServiceUnavailable, "unavailable", "Detective is unavailable")
-			return
-		}
-		slog.Info("incidents: point observed", "person", person, "observation", receipt.ObservationID, "signal", receipt.SignalID)
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(receipt)
+		answer(w, r, person, manualObservation(point, run, previous, producer))
 	})
+}
+
+func writeJSON(w http.ResponseWriter, value any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(value)
 }
 
 func readPoint(w http.ResponseWriter, r *http.Request) (pointRequest, bool) {

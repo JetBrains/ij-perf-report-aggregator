@@ -134,6 +134,22 @@ func TestObserveAnUnknownRun(t *testing.T) {
 	assert.Empty(t, *stored)
 }
 
+func TestPointAnswersTheObservationWithoutStoringIt(t *testing.T) {
+	t.Parallel()
+	producer, stored := producerFor(t, http.StatusOK, "")
+	response := httptest.NewRecorder()
+	PointHandler(config("unused"), producer, lookup(pointRuns, nil), asPerson("alice@example.com")).
+		ServeHTTP(response, httptest.NewRequest(http.MethodPost, PointPath, strings.NewReader(pointBody)))
+
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	var o contract.Observation
+	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &o))
+	assert.Equal(t, "ijperf-test", o.Point.Series.Instance)
+	assert.Equal(t, "Linux EC2 C6id.8xlarge (32 vCPU Xeon, 64 GB)", o.Point.Series.Machine)
+	assert.Equal(t, "ijperf.idea", o.Point.Series.BuildType)
+	assert.Empty(t, *stored)
+}
+
 func TestKindOf(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, "REGRESSION", kindOf(100, 130, "LOWER"))

@@ -421,7 +421,7 @@ export class LineChartVM {
     let accidentsUnwatch: (() => void) | null = null
     if (this.accidentsConfigurator != null) {
       accidentsUnwatch = watch(
-        () => this.accidentsConfigurator?.value.value,
+        () => [this.accidentsConfigurator?.value.value, this.accidentsConfigurator?.incidentMarkers.value],
         () => {
           // Trigger a lightweight re-render by "refreshing" the series.
           // The itemStyle.color callback will read the updated accidents.

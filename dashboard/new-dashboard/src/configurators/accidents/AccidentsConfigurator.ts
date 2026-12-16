@@ -58,6 +58,7 @@ export abstract class AccidentsConfigurator {
   readonly incidentMarkers: Ref<Map<string, ChartMarker[]>> = ref(new Map())
   protected dbType: DBType = DBType.UNKNOWN
   protected incidentTable: IncidentTable | null = null
+  private lastIncidentLoad: { lines: ChartLines | undefined; timeRange: TimeRange; customRange: string } | null = null
 
   protected abstract getAccidentUrl(): string
 
@@ -218,6 +219,7 @@ export abstract class AccidentsConfigurator {
     if (timeRange === "custom" && customRange === "") {
       return
     }
+    this.lastIncidentLoad = { lines, timeRange, customRange }
     Promise.all([this.getAccidentsFromMetaDb(tests, timeRange, customRange), this.fetchIncidentMarkers(lines, timeRange, customRange)])
       .then(([value, markers]) => {
         this.incidentMarkers.value = markers
@@ -226,6 +228,13 @@ export abstract class AccidentsConfigurator {
       .catch((error: unknown) => {
         console.error(error)
       })
+  }
+
+  /** Reloads the incident markers of the last load, after an incident took or released a point. */
+  async reloadIncidentMarkers(): Promise<void> {
+    const last = this.lastIncidentLoad
+    if (last == null) return
+    this.incidentMarkers.value = await this.fetchIncidentMarkers(last.lines, last.timeRange, last.customRange)
   }
 
   /** The incident markers of the lines by point key; none without an incident table, or when the gateway is off. */

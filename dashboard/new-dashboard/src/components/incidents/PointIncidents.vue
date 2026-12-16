@@ -54,7 +54,7 @@
       v-model:visible="showDialog"
       :point="point"
       :owner-team="data?.owner.value ?? null"
-      @linked="load"
+      @linked="onLinked"
     />
   </div>
 </template>
@@ -63,7 +63,7 @@
 import { computed, ref, watch } from "vue"
 import type { InfoData } from "../common/sideBar/InfoSidebar"
 import { injectOrNull } from "../../shared/injectionKeys"
-import { serverConfiguratorKey } from "../../shared/keys"
+import { accidentsConfiguratorKey, serverConfiguratorKey } from "../../shared/keys"
 import { chartPointOf } from "./chartPoint"
 import { errorText, IncidentApiError, IncidentsClient, Marker } from "./incidentsApi"
 import { markerRows } from "./markerRows"
@@ -73,6 +73,7 @@ import LinkIncidentDialog from "./LinkIncidentDialog.vue"
 const { data } = defineProps<{ data: InfoData | null }>()
 
 const serverConfigurator = injectOrNull(serverConfiguratorKey)
+const accidentsConfigurator = injectOrNull(accidentsConfiguratorKey)
 const DAY_MS = 24 * 3600 * 1000
 const client = new IncidentsClient()
 const point = computed(() => chartPointOf(data, serverConfigurator?.db, serverConfigurator?.table, globalThis.location.href))
@@ -107,6 +108,12 @@ async function load() {
   } finally {
     loading.value = false
   }
+}
+
+/** A point that joined an incident gets its pin on the chart and its row here at once. */
+function onLinked() {
+  void load()
+  void accidentsConfigurator?.reloadIncidentMarkers()
 }
 
 watch(

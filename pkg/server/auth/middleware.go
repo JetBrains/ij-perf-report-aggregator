@@ -143,7 +143,9 @@ func isEnforcedPath(prefixes []string, path string) bool {
 }
 
 // rejectionLog logs one line per caller, route and reason in logRepeatInterval, so that the log of ModeLog is a
-// list of the callers that still need a credential and not a line per chart query.
+// list of the callers that still need a credential and not a line per chart query. For /api/mcp a line also says
+// what the caller asked for, see mcpCall, and there is one per method, tool and client name: the project is of the
+// first call only.
 type rejectionLog struct {
 	now func() time.Time
 
@@ -157,8 +159,9 @@ func (l *rejectionLog) record(request *http.Request, err error, enforced bool) {
 	client := clientAddress(request)
 	userAgent := request.UserAgent()
 	reason := err.Error()
+	call := readMcpCall(request)
 
-	key := strings.Join([]string{host, request.Method, route, client, userAgent, reason}, "\x00")
+	key := strings.Join([]string{host, request.Method, route, client, userAgent, reason, call.method, call.client, call.tool}, "\x00")
 	now := l.now()
 	l.mu.Lock()
 	last, seen := l.lastLogged[key]
@@ -174,7 +177,7 @@ func (l *rejectionLog) record(request *http.Request, err error, enforced bool) {
 		return
 	}
 
-	slog.Warn("unauthenticated request",
+	slog.Warn("unauthenticated request", append([]any{
 		"enforced", enforced,
 		"host", host,
 		"method", request.Method,
@@ -182,7 +185,7 @@ func (l *rejectionLog) record(request *http.Request, err error, enforced bool) {
 		"client", client,
 		"userAgent", userAgent,
 		"reason", reason,
-	)
+	}, call.logFields()...)...)
 }
 
 // routeOf keeps the first three segments of a path and masks a long one: the query API carries its payload in the

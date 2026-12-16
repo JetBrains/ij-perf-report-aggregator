@@ -19,6 +19,7 @@
         <InputText v-model="form.title" />
         <label>Severity</label>
         <Select
+          :pt="SELECT_PT"
           v-model="form.severity"
           :options="severityOptions"
           option-label="label"
@@ -37,6 +38,7 @@
             class="flex-1 font-mono"
           />
           <Select
+            :pt="SELECT_PT"
             v-model="form.issueRole"
             :options="['PRIMARY', 'RELATED']"
             class="w-36"
@@ -77,6 +79,7 @@
       <template v-if="action === 'RESOLVE'">
         <label>Resolution</label>
         <Select
+          :pt="SELECT_PT"
           v-model="form.resolution"
           :options="resolutionOptions"
           option-label="label"
@@ -149,6 +152,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from "vue"
+import { SELECT_PT } from "./selectPassThrough"
 import { ACTION_LABELS, actionRequest, emptyForm, IncidentAction } from "./incidentActions"
 import { errorText, Incident, IncidentsClient, RESOLUTION_LABELS, SEVERITY_LABELS, Versioned } from "./incidentsApi"
 

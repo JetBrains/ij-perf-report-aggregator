@@ -83,7 +83,7 @@
             >
           </div>
           <Button
-            size="small"
+            class="shrink-0"
             :label="`Add to ${candidate.incident.key}`"
             :disabled="busy || signal == null || candidate.incident.status === 'RESOLVED'"
             @click="link(candidate.incident.key)"
@@ -96,7 +96,7 @@
         class="flex flex-col gap-2"
       >
         <span class="font-medium">{{ candidates.length > 0 ? "Or add to another open incident" : "Add to an open incident" }}</span>
-        <div class="flex gap-2 items-center">
+        <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
           <Select
             v-model="otherKey"
             :options="otherIncidents"
@@ -104,10 +104,14 @@
             option-value="key"
             filter
             placeholder="Find an incident by key or title"
-            class="flex-1"
-          />
+            class="w-full min-w-0"
+            :pt="SELECT_PT"
+          >
+            <template #dropdownicon>
+              <ChevronDownIcon class="h-4 w-4" />
+            </template>
+          </Select>
           <Button
-            size="small"
             label="Add"
             :disabled="busy || signal == null || otherKey == null"
             @click="otherKey && link(otherKey)"
@@ -120,26 +124,31 @@
         <InputText
           v-model="title"
           placeholder="What changed"
+          class="w-full"
         />
-        <div class="flex items-center gap-3">
+        <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
           <Select
             v-model="severity"
             :options="severityOptions"
             option-label="label"
             option-value="value"
-            class="w-48"
-          />
-          <span class="flex-1 text-xs text-gray-500 dark:text-gray-400">
-            <template v-if="ownerTeam">Owner team: <span class="font-medium text-gray-700 dark:text-gray-200">{{ ownerTeam }}</span>, from the test's metadata</template>
-            <template v-else>The test's metadata names no owner team</template>
-          </span>
+            class="w-full min-w-0"
+            :pt="SELECT_PT"
+          >
+            <template #dropdownicon>
+              <ChevronDownIcon class="h-4 w-4" />
+            </template>
+          </Select>
           <Button
-            size="small"
             label="Create incident"
             :disabled="busy || title.trim() === '' || signal == null"
             @click="create"
           />
         </div>
+        <span class="text-xs text-gray-500 dark:text-gray-400">
+          <template v-if="ownerTeam">Owner team: <span class="font-medium text-gray-700 dark:text-gray-200">{{ ownerTeam }}</span> (from the test's metadata)</template>
+          <template v-else>Owner team: not set in the test's metadata</template>
+        </span>
       </section>
     </div>
   </Dialog>
@@ -162,6 +171,7 @@ import {
   SEVERITY_LABELS,
 } from "./incidentsApi"
 import IncidentBadge from "./IncidentBadge.vue"
+import { SELECT_PT } from "./selectPassThrough"
 
 const { point, ownerTeam } = defineProps<{ point: ChartPoint; ownerTeam: string | null }>()
 const visible = defineModel<boolean>("visible", { required: true })

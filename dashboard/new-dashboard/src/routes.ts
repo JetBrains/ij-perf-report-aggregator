@@ -247,6 +247,7 @@ enum ROUTES {
   LSPDashboard = `${ROUTE_PREFIX.LSP}/${DASHBOARD_ROUTE}`,
   LSPBuildToolsImportDashboard = `${ROUTE_PREFIX.LSP}/buildToolsImport`,
   LSPUltimateDashboard = `${ROUTE_PREFIX.LSP}/ultimate`,
+  LSPCompletionDashboard = `${ROUTE_PREFIX.LSP}/completion`,
   GoLSPTests = `${ROUTE_PREFIX.GoLSP}/${TEST_ROUTE}`,
   GoLSPDashboard = `${ROUTE_PREFIX.GoLSP}/${DASHBOARD_ROUTE}`,
   IdeCliTests = `${ROUTE_PREFIX.IdeCli}/${TEST_ROUTE}`,
@@ -794,6 +795,7 @@ const LSP: Product = {
         tab(ROUTES.LSPDashboard, "Dashboard"),
         tab(ROUTES.LSPBuildToolsImportDashboard, "Build Tools Import"),
         tab(ROUTES.LSPUltimateDashboard, "Ultimate"),
+        tab(ROUTES.LSPCompletionDashboard, "Completion"),
         tab(ROUTES.LSPTests, "Tests"),
       ],
     },
@@ -1254,6 +1256,7 @@ const lspRoutes = [
   dashboard(ROUTES.LSPDashboard, () => import("./components/lsp/LSPDashboard.vue"), "LSP Dashboard"),
   dashboard(ROUTES.LSPBuildToolsImportDashboard, () => import("./components/lsp/LSPBuildToolsImportDashboard.vue"), "LSP Build Tools Import"),
   dashboard(ROUTES.LSPUltimateDashboard, () => import("./components/lsp/LSPUltimateDashboard.vue"), "LSP Ultimate"),
+  dashboard(ROUTES.LSPCompletionDashboard, () => import("./components/lsp/LSPCompletionDashboard.vue"), "LSP Completion"),
 ]
 
 const goLspRoutes = [

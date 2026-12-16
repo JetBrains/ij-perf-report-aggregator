@@ -16,6 +16,9 @@ const (
 	// a spent refresh token that comes again this soon is a second process of the same client that lost the race
 	// for the rotation, and not a thief: it is refused, and the connection stays
 	refreshRaceWindow = time.Minute
+	// a connection lasts this long from its sign-in, however often it is refreshed. Then the person signs in again,
+	// which somebody who has left cannot: a refresh asks nobody whether the person is still there.
+	grantLifetime = 14 * 24 * time.Hour
 	// a spent code is kept this long, so that its second use is seen
 	spentCodeRetention = 24 * time.Hour
 	unusedClientTTL    = 7 * 24 * time.Hour
@@ -71,9 +74,9 @@ type oauthStore interface {
 	// grant of the code, and for an unknown or expired one nil and "".
 	consumeCode(ctx context.Context, codeHash string, now time.Time) (code *authorizationCode, replayedGrantId string, err error)
 
-	// saveTokens starts the grant of the pair if it is new. It returns false and stores nothing when the grant has
-	// ended meanwhile.
-	saveTokens(ctx context.Context, access issuedToken, refresh issuedToken, now time.Time) (bool, error)
+	// saveTokens starts the grant of the pair if it is new, and shortens the lives of the pair to the end of the
+	// grant, see grantLifetime. It returns false and stores nothing when the grant has ended meanwhile.
+	saveTokens(ctx context.Context, access *issuedToken, refresh *issuedToken, now time.Time) (bool, error)
 	// accessToken returns nil for an unknown or expired token
 	accessToken(ctx context.Context, tokenHash string, now time.Time) (*issuedToken, error)
 	// consumeRefreshToken marks the token of this client spent and returns it when the outcome is refreshRotated,
@@ -86,6 +89,16 @@ type oauthStore interface {
 	endGrant(ctx context.Context, grantId string, endedBy string, now time.Time) error
 
 	deleteExpired(ctx context.Context, now time.Time) error
+}
+
+// capToGrant shortens the lives of the tokens to the end of their grant.
+func capToGrant(grantCreatedAt time.Time, tokens ...*issuedToken) {
+	end := grantCreatedAt.Add(grantLifetime)
+	for _, token := range tokens {
+		if token.expiresAt.After(end) {
+			token.expiresAt = end
+		}
+	}
 }
 
 // postgresOAuthStore keeps the grants in the meta database, see db-schema/meta/mcp_oauth.sql.
@@ -145,7 +158,7 @@ func (s *postgresOAuthStore) consumeCode(ctx context.Context, codeHash string, n
 	return nil, replayedGrantId, nil
 }
 
-func (s *postgresOAuthStore) saveTokens(ctx context.Context, access issuedToken, refresh issuedToken, now time.Time) (bool, error) {
+func (s *postgresOAuthStore) saveTokens(ctx context.Context, access *issuedToken, refresh *issuedToken, now time.Time) (bool, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return false, err
@@ -161,15 +174,18 @@ func (s *postgresOAuthStore) saveTokens(ctx context.Context, access issuedToken,
 
 	// the lock makes a rotation and endGrant take turns, so that a pair is never stored for an ended grant
 	var live bool
-	err = tx.QueryRow(ctx, "SELECT ended_at IS NULL FROM mcp_oauth_grants WHERE id = $1 FOR UPDATE", access.grantId).Scan(&live)
+	var createdAt time.Time
+	err = tx.QueryRow(ctx, "SELECT ended_at IS NULL, created_at FROM mcp_oauth_grants WHERE id = $1 FOR UPDATE", access.grantId).
+		Scan(&live, &createdAt)
 	if err != nil {
 		return false, err
 	}
 	if !live {
 		return false, nil
 	}
+	capToGrant(createdAt, access, refresh)
 
-	for _, token := range []issuedToken{access, refresh} {
+	for _, token := range []*issuedToken{access, refresh} {
 		_, err = tx.Exec(ctx,
 			`INSERT INTO mcp_oauth_tokens (token_hash, kind, grant_id, client_id, email, expires_at)
 			 VALUES ($1, $2, $3, $4, $5, $6)`,

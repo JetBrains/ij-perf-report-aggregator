@@ -43,7 +43,8 @@ CREATE TABLE mcp_oauth_codes
 CREATE INDEX idx_mcp_oauth_codes_client_id
   ON mcp_oauth_codes (client_id);
 
--- An access token (kind = access, an hour) or a refresh token (kind = refresh, 30 days, spent once).
+-- An access token (kind = access, an hour) or a refresh token (kind = refresh, 30 days, spent once). Neither outlives
+-- its grant, which ends 14 days after created_at.
 CREATE TABLE mcp_oauth_tokens
 (
   token_hash TEXT        NOT NULL PRIMARY KEY,

@@ -62,7 +62,7 @@ func IsOAuthPath(path string) bool {
 
 // OAuthServer is the OAuth 2.1 authorization server that MCP clients sign in through (AT-5867): a client finds it
 // from the 401 of /api/mcp, registers itself, opens the authorize page in a browser once and then refreshes its
-// token by itself.
+// token by itself, until the connection is 14 days old (grantLifetime) and the person has to sign in again.
 //
 // The server has no login of its own. The authorize page is opened on the dashboard host, where oauth2-proxy signs
 // the person in with Google before the request comes here; everything else is on the API host, which has no proxy,
@@ -437,10 +437,10 @@ func (s *OAuthServer) issue(writer http.ResponseWriter, request *http.Request, g
 	accessToken := newCredential(accessTokenPrefix)
 	refreshToken := newCredential(refreshTokenPrefix)
 
-	stored, err := s.store.saveTokens(ctx,
-		issuedToken{hash: hashCredential(accessToken), kind: tokenKindAccess, grantId: grantId, clientId: clientId, email: email, expiresAt: now.Add(accessTokenTTL)},
-		issuedToken{hash: hashCredential(refreshToken), kind: tokenKindRefresh, grantId: grantId, clientId: clientId, email: email, expiresAt: now.Add(refreshTokenTTL)},
-		now)
+	access := issuedToken{hash: hashCredential(accessToken), kind: tokenKindAccess, grantId: grantId, clientId: clientId, email: email, expiresAt: now.Add(accessTokenTTL)}
+	refresh := issuedToken{hash: hashCredential(refreshToken), kind: tokenKindRefresh, grantId: grantId, clientId: clientId, email: email, expiresAt: now.Add(refreshTokenTTL)}
+	// the store shortens both lives to the end of the grant
+	stored, err := s.store.saveTokens(ctx, &access, &refresh, now)
 	if err != nil {
 		s.storeFailed(writer, "store tokens", err)
 		return
@@ -458,7 +458,7 @@ func (s *OAuthServer) issue(writer http.ResponseWriter, request *http.Request, g
 	writeOAuthJSON(writer, http.StatusOK, map[string]any{
 		"access_token":  accessToken,
 		"token_type":    "Bearer",
-		"expires_in":    int(accessTokenTTL.Seconds()),
+		"expires_in":    int(access.expiresAt.Sub(now).Seconds()),
 		"refresh_token": refreshToken,
 		"scope":         oauthScope,
 	})

@@ -19,8 +19,9 @@ auth:
   enforcedPaths: []
   # Whether MCP clients sign in through the backend's own OAuth authorization server: a client finds it from the 401
   # of /api/mcp, registers, opens the sign-in on ingress.host (where oauth2-proxy signs the person in) and refreshes
-  # its token by itself. A client that returns to localhost is connected at once; another one is shown a consent
-  # page. Needs the tables of db-schema/meta/mcp_oauth.sql in the meta database.
+  # its token by itself for 14 days, after which the person signs in again. A client that returns to localhost is
+  # connected at once; another one is shown a consent page. Needs the tables of db-schema/meta/mcp_oauth.sql in the
+  # meta database.
   mcpSignIn: false
   # The Space application people sign in through outside the browser (MCP clients, scripts). The backend accepts a
   # Space user token only if it was created through this application, and reads the user's profile with the

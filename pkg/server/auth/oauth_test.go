@@ -38,7 +38,8 @@ type memoryOAuthStore struct {
 	tokens  map[string]*memoryToken
 	// the grants that ended, by id
 	ended map[string]string
-	live  map[string]bool
+	// when each grant started
+	created map[string]time.Time
 }
 
 type memoryCode struct {
@@ -59,7 +60,7 @@ func newMemoryOAuthStore() *memoryOAuthStore {
 		codes:   map[string]*memoryCode{},
 		tokens:  map[string]*memoryToken{},
 		ended:   map[string]string{},
-		live:    map[string]bool{},
+		created: map[string]time.Time{},
 	}
 }
 
@@ -103,15 +104,18 @@ func (s *memoryOAuthStore) consumeCode(_ context.Context, codeHash string, now t
 	return &code.authorizationCode, "", nil
 }
 
-func (s *memoryOAuthStore) saveTokens(_ context.Context, access issuedToken, refresh issuedToken, _ time.Time) (bool, error) {
+func (s *memoryOAuthStore) saveTokens(_ context.Context, access *issuedToken, refresh *issuedToken, now time.Time) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ended := s.ended[access.grantId]; ended {
 		return false, nil
 	}
-	s.live[access.grantId] = true
-	s.tokens[access.hash] = &memoryToken{issuedToken: access}
-	s.tokens[refresh.hash] = &memoryToken{issuedToken: refresh}
+	if _, started := s.created[access.grantId]; !started {
+		s.created[access.grantId] = now
+	}
+	capToGrant(s.created[access.grantId], access, refresh)
+	s.tokens[access.hash] = &memoryToken{issuedToken: *access}
+	s.tokens[refresh.hash] = &memoryToken{issuedToken: *refresh}
 	return true, nil
 }
 
@@ -613,6 +617,45 @@ func TestRefreshTokenPresentedTwice(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, status)
 }
 
+// connectionEndsAfterItsLifetime refreshes a connection every 5 days: that keeps it until 14 days after the sign-in
+// and no longer.
+func connectionEndsAfterItsLifetime(t *testing.T, f *oauthFixture) {
+	t.Helper()
+	clientId, tokens := f.signIn()
+	signedInAt := f.now
+
+	for range 2 {
+		f.now = f.now.Add(5 * 24 * time.Hour)
+		status, next := f.tokenRequest(refreshForm(clientId, tokens.RefreshToken))
+		require.Equal(t, http.StatusOK, status)
+		assert.Equal(t, 3600, next.ExpiresIn)
+		tokens = next
+	}
+
+	// half an hour before the end the access token gets what is left of the connection, not its usual hour
+	f.now = signedInAt.Add(grantLifetime - 30*time.Minute)
+	status, last := f.tokenRequest(refreshForm(clientId, tokens.RefreshToken))
+	require.Equal(t, http.StatusOK, status)
+	assert.Equal(t, 1800, last.ExpiresIn)
+	assert.Equal(t, http.StatusOK, f.callMcp(last.AccessToken).Code)
+
+	f.now = signedInAt.Add(grantLifetime + time.Second)
+	assert.Equal(t, http.StatusUnauthorized, f.callMcp(last.AccessToken).Code)
+	status, answer := f.tokenRequest(refreshForm(clientId, last.RefreshToken))
+	assert.Equal(t, http.StatusBadRequest, status)
+	assert.Equal(t, "invalid_grant", answer.Error)
+
+	// the person signs in again and gets a connection with a life of its own
+	_, again := f.signIn()
+	assert.Equal(t, 3600, again.ExpiresIn)
+	assert.Equal(t, http.StatusOK, f.callMcp(again.AccessToken).Code)
+}
+
+func TestConnectionEndsAfterItsLifetime(t *testing.T) {
+	t.Parallel()
+	connectionEndsAfterItsLifetime(t, newOAuthFixture(t, newMemoryOAuthStore()))
+}
+
 func TestRefreshTokenOfAnotherClientIsRefused(t *testing.T) {
 	t.Parallel()
 	f := newOAuthFixture(t, newMemoryOAuthStore())
@@ -778,6 +821,9 @@ func TestPostgresOAuthStore(t *testing.T) {
 		assert.Equal(t, http.StatusBadRequest, status)
 		assert.Equal(t, http.StatusUnauthorized, f.callMcp(tokens.AccessToken).Code)
 	}
+
+	// a connection ends 14 days after its sign-in
+	connectionEndsAfterItsLifetime(t, newOAuthFixture(t, store))
 
 	// expired credentials and unused clients are dropped
 	{

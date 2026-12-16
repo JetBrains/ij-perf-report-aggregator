@@ -139,6 +139,7 @@ export interface Incident {
   checks?: ScopeCheck[]
   impact?: { tests: number; branches: number; environments: number }
   allowedActions?: string[]
+  actionHints?: { action: string; reason: string }[]
   proposedResolution?: Resolution
 }
 

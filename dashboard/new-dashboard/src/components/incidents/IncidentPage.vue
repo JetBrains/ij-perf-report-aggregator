@@ -1,134 +1,172 @@
 <template>
-  <div class="flex flex-col gap-5 p-6 max-w-6xl">
+  <div class="flex max-w-5xl flex-col gap-5 p-6 text-sm">
     <router-link
       :to="INCIDENTS_ROUTE"
-      class="text-sm text-primary dark:text-primary-dark"
+      class="text-primary dark:text-primary-dark"
       >← All incidents</router-link
     >
     <div
       v-if="error"
-      class="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-800 dark:bg-red-950 dark:text-red-300"
+      class="rounded border border-red-200 bg-red-50 p-3 text-red-700 dark:border-red-800 dark:bg-red-950 dark:text-red-300"
     >
       {{ error }}
     </div>
     <span v-if="current == null && error == null">Loading…</span>
 
     <template v-if="current">
-      <div class="flex flex-col gap-2">
-        <IncidentBadge
-          :incident-key="current.value.summary.key"
-          :status="current.value.summary.status"
-          :health="current.value.summary.health"
-          :severity="current.value.summary.severity"
-          :resolution="current.value.summary.resolution"
-        />
-        <h1 class="text-xl font-semibold">{{ current.value.summary.title }}</h1>
-        <div class="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
-          <span class="text-gray-500">Owner team</span><span>{{ current.value.summary.ownerTeam ?? "—" }}</span>
-          <span class="text-gray-500">Assignee</span><span>{{ current.value.summary.triageAssignee ?? "—" }}</span>
-          <span class="text-gray-500">Stage</span><span>{{ current.value.summary.stage?.toLowerCase().replaceAll("_", " ") ?? "—" }}</span>
-          <span class="text-gray-500">Next step</span><span>{{ current.value.summary.nextAction ?? "—" }}</span>
-          <template v-if="current.value.summary.resolutionReason">
-            <span class="text-gray-500">Resolution</span><span>{{ current.value.summary.resolutionReason }}</span>
-          </template>
-          <template v-if="current.value.impact">
-            <span class="text-gray-500">Impact</span>
-            <span>{{ current.value.impact.tests }} tests · {{ current.value.impact.branches }} branches · {{ current.value.impact.environments }} environments</span>
-          </template>
-          <span class="text-gray-500">In Detective</span>
+      <header class="flex flex-col gap-1.5">
+        <div class="flex items-center justify-between gap-3">
+          <IncidentBadge
+            :incident-key="incident.summary.key"
+            :status="incident.summary.status"
+            :health="incident.summary.health"
+            :severity="incident.summary.severity"
+            :resolution="incident.summary.resolution"
+          />
           <a
-            :href="current.value.summary.url"
+            :href="incident.summary.url"
             target="_blank"
-            class="underline"
-            >{{ current.value.summary.url }}</a
+            class="text-primary dark:text-primary-dark"
+            >Open in Detective ↗</a
           >
         </div>
+        <h1 class="text-xl font-semibold">{{ incident.summary.title }}</h1>
+        <span class="text-gray-500 dark:text-gray-400">
+          Owner: <span class="text-gray-800 dark:text-gray-200">{{ incident.summary.ownerTeam ?? "not set" }}</span> · Assignee:
+          <span class="text-gray-800 dark:text-gray-200">{{ incident.summary.triageAssignee ?? "nobody" }}</span>
+          <template v-if="impact"> · {{ impact }}</template>
+        </span>
+        <span
+          v-if="incident.summary.resolutionReason"
+          class="text-gray-500 dark:text-gray-400"
+          >Resolved: {{ incident.summary.resolutionReason }}</span
+        >
+      </header>
+
+      <div
+        v-if="step"
+        class="flex items-center justify-between gap-3 rounded border border-gray-200 bg-gray-50 px-4 py-3 dark:border-gray-700 dark:bg-gray-900"
+      >
+        <span><span class="font-medium">Next step:</span> {{ step.reason }}</span>
+        <Button
+          v-if="step.action"
+          :label="step.label"
+          @click="openAction = step.action ?? null"
+        />
       </div>
 
-      <div class="flex flex-wrap gap-2">
+      <div class="flex flex-wrap items-center gap-2">
         <Button
-          v-for="action in offeredActions(current.value)"
+          v-for="action in actions.toolbar"
           :key="action"
           :label="ACTION_LABELS[action]"
-          size="small"
-          :outlined="action !== 'RESOLVE' || current.value.proposedResolution == null"
-          :severity="action === 'DELETE' ? 'danger' : undefined"
+          outlined
           @click="openAction = action"
+        />
+        <Button
+          v-if="actions.more.length > 0"
+          label="More"
+          icon="pi pi-chevron-down"
+          icon-pos="right"
+          text
+          @click="toggleMore"
+        />
+        <Menu
+          ref="moreMenu"
+          :model="moreItems"
+          popup
         />
       </div>
 
       <IncidentSignals
-        :incident="current.value"
+        :incident="incident"
         @detach="detach"
       />
 
       <section
-        v-if="(current.value.issues ?? []).length > 0"
-        class="flex flex-col gap-1 text-sm"
+        v-if="evidence.length > 0"
+        class="flex flex-col gap-1.5"
       >
-        <h2 class="font-semibold">Issues</h2>
+        <h2 class="font-semibold">Cause and fix</h2>
         <span
-          v-for="issue in current.value.issues"
+          v-for="item in evidence"
+          :key="item.id"
+        >
+          <span class="font-medium">{{ evidenceLabel(item) }}</span>
+          <a
+            v-if="item.record.commit"
+            :href="item.record.commit.url ?? item.record.sourceUrl"
+            target="_blank"
+            class="ml-1 font-mono"
+            >{{ item.record.commit.sha.slice(0, 10) }}</a
+          >
+          — {{ item.record.basis }}
+          <a
+            v-if="item.record.sourceUrl && !item.record.commit"
+            :href="item.record.sourceUrl"
+            target="_blank"
+            class="text-primary dark:text-primary-dark"
+            >link</a
+          >
+          <span class="text-gray-500 dark:text-gray-400"> · {{ item.actor }}</span>
+        </span>
+      </section>
+
+      <section
+        v-if="(incident.issues ?? []).length > 0 || (incident.investigations ?? []).length > 0"
+        class="flex flex-col gap-1.5"
+      >
+        <h2 class="font-semibold">Issues and investigations</h2>
+        <span
+          v-for="issue in incident.issues"
           :key="issue.issueKey"
         >
           <a
             :href="issue.url"
             target="_blank"
-            class="underline"
+            class="text-primary dark:text-primary-dark"
             >{{ issue.issueKey }}</a
           >
-          {{ issue.role.toLowerCase() }}<template v-if="issue.state"> · {{ issue.state }}</template>
+          <span class="text-gray-500 dark:text-gray-400"> · {{ issue.role === "PRIMARY" ? "main issue" : "related" }}{{ issue.state ? ` · ${issue.state}` : "" }}</span>
         </span>
-      </section>
-
-      <section
-        v-if="(current.value.evidence ?? []).length > 0"
-        class="flex flex-col gap-1 text-sm"
-      >
-        <h2 class="font-semibold">Evidence</h2>
         <span
-          v-for="item in current.value.evidence"
-          :key="item.id"
+          v-for="investigation in incident.investigations"
+          :key="investigation.id"
         >
-          <span class="font-medium">{{
-            item.record.commit ? `${item.record.commit.role.toLowerCase()} ${item.record.commit.sha.slice(0, 10)}` : item.record.kind.toLowerCase()
-          }}</span>
-          — {{ item.record.basis }} · {{ item.actor }}, {{ item.at.slice(0, 16).replace("T", " ") }}
+          <a
+            :href="investigation.url"
+            target="_blank"
+            class="text-primary dark:text-primary-dark"
+            >{{ investigation.id }}</a
+          >
+          <span class="text-gray-500 dark:text-gray-400"> · {{ investigation.state.toLowerCase() }}</span>
+          <span v-if="investigation.result"> — {{ investigation.result }}</span>
         </span>
       </section>
 
-      <section
-        v-if="(current.value.investigations ?? []).length > 0"
-        class="flex flex-col gap-1 text-sm"
-      >
-        <h2 class="font-semibold">Investigations</h2>
-        <a
-          v-for="investigation in current.value.investigations"
-          :key="investigation.id"
-          :href="investigation.url"
-          target="_blank"
-          class="underline"
-          >{{ investigation.id }} · {{ investigation.state }}<template v-if="investigation.result"> · {{ investigation.result }}</template></a
-        >
-      </section>
-
-      <section class="flex flex-col gap-1 text-sm">
+      <section class="flex flex-col gap-1">
         <h2 class="font-semibold">History</h2>
         <span
-          v-for="item in history"
+          v-for="item in shownHistory"
           :key="item.id"
         >
-          <span class="text-gray-500">{{ item.at.slice(0, 16).replace("T", " ") }}</span>
-          {{ item.actor }} · <span class="font-medium">{{ item.action.toLowerCase().replaceAll("_", " ") }}</span>
-          <template v-if="item.reason"> — {{ item.reason }}</template>
+          <span class="text-gray-500 dark:text-gray-400">{{ item.at.slice(0, 16).replace("T", " ") }}</span>
+          {{ item.actor }} {{ item.action.toLowerCase().replaceAll("_", " ") }}<template v-if="item.reason"> — {{ item.reason }}</template>
         </span>
+        <button
+          v-if="history.length > HISTORY_SHOWN && !allHistory"
+          class="self-start text-primary dark:text-primary-dark"
+          @click="allHistory = true"
+        >
+          Show all {{ history.length }}
+        </button>
       </section>
 
       <IncidentActionDialog
         v-if="openAction"
         :visible="true"
         :action="openAction"
-        :incident="current.value"
+        :incident="incident"
         :etag="current.etag"
         @update:visible="(shown) => !shown && (openAction = null)"
         @done="applied"
@@ -139,9 +177,10 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from "vue"
+import { MenuMethods } from "openvue/menu"
+import { computed, ref, useTemplateRef, watch } from "vue"
 import { useRouter } from "vue-router"
-import { ACTION_LABELS, IncidentAction, offeredActions } from "./incidentActions"
+import { ACTION_LABELS, IncidentAction, nextStep, offeredActions } from "./incidentActions"
 import { Activity, errorText, Incident, IncidentsClient, INCIDENTS_ROUTE, Versioned } from "./incidentsApi"
 import IncidentActionDialog from "./IncidentActionDialog.vue"
 import IncidentBadge from "./IncidentBadge.vue"
@@ -149,12 +188,50 @@ import IncidentSignals from "./IncidentSignals.vue"
 
 const { incidentKey } = defineProps<{ incidentKey: string }>()
 
+const HISTORY_SHOWN = 5
+const EVIDENCE_LABELS: Record<string, string> = { CAUSE: "Suspected cause", FIX: "Fix", REVERT: "Revert", NOTE: "Note" }
+const EVIDENCE_ORDER = ["CAUSE", "FIX", "REVERT", "NOTE"]
+
+type EvidenceItem = NonNullable<Incident["evidence"]>[number]
+
 const router = useRouter()
 const client = new IncidentsClient()
 const current = ref<Versioned<Incident> | null>(null)
 const history = ref<Activity[]>([])
+const allHistory = ref(false)
 const error = ref<string | null>(null)
 const openAction = ref<IncidentAction | null>(null)
+const moreMenu = useTemplateRef<MenuMethods>("moreMenu")
+
+const incident = computed(() => current.value?.value as Incident)
+const step = computed(() => nextStep(incident.value))
+const actions = computed(() => offeredActions(incident.value))
+const moreItems = computed(() => actions.value.more.map((action) => ({ label: ACTION_LABELS[action], command: () => (openAction.value = action) })))
+const shownHistory = computed(() => (allHistory.value ? history.value : history.value.slice(0, HISTORY_SHOWN)))
+const impact = computed(() => {
+  const i = incident.value.impact
+  if (i == undefined) return null
+  return [count(i.tests, "test", "tests"), count(i.branches, "branch", "branches"), count(i.environments, "environment", "environments")].join(", ")
+})
+const evidence = computed(() =>
+  (incident.value.evidence ?? []).filter((e) => EVIDENCE_ORDER.includes(roleOf(e))).toSorted((a, b) => EVIDENCE_ORDER.indexOf(roleOf(a)) - EVIDENCE_ORDER.indexOf(roleOf(b)))
+)
+
+function count(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`
+}
+
+function roleOf(item: EvidenceItem): string {
+  return item.record.commit?.role ?? item.record.kind
+}
+
+function evidenceLabel(item: EvidenceItem): string {
+  return EVIDENCE_LABELS[roleOf(item)] ?? roleOf(item).toLowerCase()
+}
+
+function toggleMore(event: MouseEvent) {
+  moreMenu.value?.toggle(event)
+}
 
 async function load() {
   error.value = null
@@ -177,7 +254,7 @@ async function applied(result: Versioned<Incident>) {
 }
 
 async function detach(linkId: string) {
-  const reason = globalThis.prompt("Why does this signal not belong to the incident?")
+  const reason = globalThis.prompt("Why does this point not belong to the incident?")
   if (!reason || current.value == null) return
   try {
     await applied(await client.write(incidentKey, `/signals/${encodeURIComponent(linkId)}/detach`, { reason }, current.value.etag))

@@ -1,14 +1,19 @@
 import type { Incident, Resolution, Severity } from "./incidentsApi"
 
-/** The actions of an incident card, by the names of the incident's allowedActions. */
-export type IncidentAction = "TAKE" | "ASSIGN" | "EDIT" | "LINK_ISSUE" | "RECORD_EVIDENCE" | "REQUEST_VERIFICATION" | "RESOLVE" | "REOPEN" | "INVESTIGATE" | "DELETE"
+/**
+ * The actions of an incident card. Most are the incident's allowedActions by name; the contract's RECORD_EVIDENCE is
+ * three: a suspected cause, the fix, and a note.
+ */
+export type IncidentAction = "TAKE" | "ASSIGN" | "EDIT" | "LINK_ISSUE" | "CAUSE" | "FIX" | "NOTE" | "REQUEST_VERIFICATION" | "RESOLVE" | "REOPEN" | "INVESTIGATE" | "DELETE"
 
 export const ACTION_LABELS: Record<IncidentAction, string> = {
-  TAKE: "Take",
+  TAKE: "Take it",
   ASSIGN: "Assign",
   EDIT: "Edit",
   LINK_ISSUE: "Link issue",
-  RECORD_EVIDENCE: "Record fix or note",
+  CAUSE: "Add suspected cause",
+  FIX: "Record fix",
+  NOTE: "Add note",
   REQUEST_VERIFICATION: "Request verification",
   RESOLVE: "Resolve",
   REOPEN: "Reopen",
@@ -16,10 +21,46 @@ export const ACTION_LABELS: Record<IncidentAction, string> = {
   DELETE: "Delete incident",
 }
 
-/** The actions to offer, in the order of the card, of those the incident allows. */
-export function offeredActions(incident: Incident): IncidentAction[] {
+function contractAction(action: IncidentAction): string {
+  return action === "CAUSE" || action === "FIX" || action === "NOTE" ? "RECORD_EVIDENCE" : action
+}
+
+/**
+ * The actions of the card the incident allows: a few in the toolbar, the rest under "More". Verification is in the
+ * toolbar once a fix is recorded, as it is the next step then.
+ */
+export function offeredActions(incident: Incident): { toolbar: IncidentAction[]; more: IncidentAction[] } {
   const allowed = new Set(incident.allowedActions)
-  return (Object.keys(ACTION_LABELS) as IncidentAction[]).filter((action) => allowed.has(action))
+  const can = (action: IncidentAction) => allowed.has(contractAction(action))
+  const verifyNext = fixEvidenceId(incident) != undefined && incident.summary.status !== "VERIFYING"
+  const toolbar = (["CAUSE", "FIX", "LINK_ISSUE", ...(verifyNext ? (["REQUEST_VERIFICATION"] as const) : []), "RESOLVE", "REOPEN"] as IncidentAction[]).filter((action) =>
+    can(action)
+  )
+  const more = (["TAKE", "ASSIGN", "EDIT", "NOTE", "INVESTIGATE", "REQUEST_VERIFICATION", "DELETE"] as IncidentAction[]).filter(
+    (action) => can(action) && !toolbar.includes(action)
+  )
+  return { toolbar, more }
+}
+
+/** The next step of an incident: Detective's first hint with the action that does it, when the card has that action. */
+export function nextStep(incident: Incident): { reason: string; action?: IncidentAction; label?: string } | null {
+  const hint = incident.actionHints?.[0]
+  const reason = hint?.reason ?? incident.summary.nextAction
+  if (reason == undefined) return null
+  const action = hint == undefined ? undefined : uiAction(hint.action)
+  if (action == undefined || !new Set(incident.allowedActions).has(contractAction(action))) return { reason }
+  return { reason, action, label: stepLabel(action, reason) }
+}
+
+function uiAction(name: string): IncidentAction | undefined {
+  if (name === "RECORD_EVIDENCE") return "FIX"
+  return name in ACTION_LABELS ? (name as IncidentAction) : undefined
+}
+
+function stepLabel(action: IncidentAction, reason: string): string {
+  if (action === "EDIT" && /owner/i.test(reason)) return "Set owner team"
+  if (action === "EDIT" && /severity/i.test(reason)) return "Rate severity"
+  return ACTION_LABELS[action]
 }
 
 /** What a person filled in for an action; each action reads its own fields. */
@@ -90,8 +131,12 @@ export function actionRequest(action: IncidentAction, form: ActionForm, incident
     case "LINK_ISSUE":
       if (!/^[A-Z][A-Z0-9_]*-[1-9][0-9]*$/.test(form.issueKey.trim())) return { missing: "An issue key like IJPL-123" }
       return { path: "/issues", body: { issueKey: form.issueKey.trim(), role: form.issueRole, ...withReason } }
-    case "RECORD_EVIDENCE":
-      return evidenceRequest(form, incident)
+    case "CAUSE":
+      return evidenceRequest({ ...form, evidenceKind: "CAUSE" }, incident)
+    case "FIX":
+      return evidenceRequest({ ...form, evidenceKind: form.evidenceKind === "REVERT" ? "REVERT" : "FIX" }, incident)
+    case "NOTE":
+      return evidenceRequest({ ...form, evidenceKind: "NOTE" }, incident)
     case "REQUEST_VERIFICATION": {
       if (reason === "") return { missing: "A reason" }
       const fix = fixEvidenceId(incident)
@@ -114,7 +159,7 @@ export function actionRequest(action: IncidentAction, form: ActionForm, incident
 
 function evidenceRequest(form: ActionForm, incident: Incident): { path: string; body: unknown } | { missing: string } {
   const basis = form.reason.trim()
-  if (basis === "") return { missing: "The basis of the evidence" }
+  if (basis === "") return { missing: form.evidenceKind === "CAUSE" ? "Why the commit is suspected" : form.evidenceKind === "NOTE" ? "The note" : "What the fix does" }
   const sourceUrl = form.sourceUrl.trim() ? { sourceUrl: form.sourceUrl.trim() } : {}
   const linkId = primaryLinkId(incident)
   if (form.evidenceKind === "NOTE") {

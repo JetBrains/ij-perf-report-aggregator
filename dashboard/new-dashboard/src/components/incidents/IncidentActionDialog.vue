@@ -46,30 +46,31 @@
         </div>
       </template>
 
-      <template v-if="action === 'RECORD_EVIDENCE'">
-        <label>Kind</label>
+      <template v-if="action === 'FIX'">
         <SelectButton
           v-model="form.evidenceKind"
-          :options="evidenceOptions"
+          :options="fixOptions"
           option-label="label"
           option-value="value"
           :allow-empty="false"
         />
-        <template v-if="form.evidenceKind !== 'NOTE'">
-          <label>Commit</label>
-          <div class="flex gap-2">
-            <InputText
-              v-model="form.repo"
-              class="w-28"
-            />
-            <InputText
-              v-model="form.sha"
-              placeholder="full SHA"
-              class="flex-1 font-mono"
-            />
-          </div>
-        </template>
-        <label>Link (optional)</label>
+      </template>
+      <template v-if="action === 'CAUSE' || action === 'FIX'">
+        <label>{{ action === "CAUSE" ? "Suspected commit" : "Commit" }}</label>
+        <div class="grid grid-cols-[7rem_minmax(0,1fr)] gap-2">
+          <InputText
+            v-model="form.repo"
+            placeholder="repository"
+          />
+          <InputText
+            v-model="form.sha"
+            placeholder="full 40-character SHA"
+            class="font-mono"
+          />
+        </div>
+      </template>
+      <template v-if="action === 'CAUSE' || action === 'FIX' || action === 'NOTE'">
+        <label>Pull request or link (optional)</label>
         <InputText
           v-model="form.sourceUrl"
           placeholder="https://…"
@@ -104,7 +105,7 @@
       </template>
 
       <template v-if="needsText">
-        <label>{{ action === "RECORD_EVIDENCE" ? "Basis" : action === "DELETE" ? "Why it should go" : "Reason" }}</label>
+        <label>{{ TEXT_LABELS[action] ?? "Reason" }}</label>
         <Textarea
           v-model="form.reason"
           rows="3"
@@ -167,12 +168,16 @@ const error = ref<string | null>(null)
 const needsText = computed(() => action !== "INVESTIGATE")
 const severityOptions = Object.entries(SEVERITY_LABELS).map(([value, label]) => ({ value, label }))
 const resolutionOptions = Object.entries(RESOLUTION_LABELS).map(([value, label]) => ({ value, label }))
-const evidenceOptions = [
-  { label: "Fix", value: "FIX" },
-  { label: "Revert", value: "REVERT" },
-  { label: "Cause", value: "CAUSE" },
-  { label: "Note", value: "NOTE" },
+const fixOptions = [
+  { label: "A fix", value: "FIX" },
+  { label: "A revert", value: "REVERT" },
 ]
+const TEXT_LABELS: Partial<Record<IncidentAction, string>> = {
+  CAUSE: "Why it is suspected",
+  FIX: "What it fixes",
+  NOTE: "Note",
+  DELETE: "Why it should go",
+}
 
 async function submit() {
   const request = actionRequest(action, form.value, incident)

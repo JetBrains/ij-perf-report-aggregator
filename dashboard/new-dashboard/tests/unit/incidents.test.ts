@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { DBType, InfoData } from "../../src/components/common/sideBar/InfoSidebar"
 import { AccidentsConfigurator, rangeDays } from "../../src/configurators/accidents/AccidentsConfigurator"
 import { chartPointOf } from "../../src/components/incidents/chartPoint"
-import { actionRequest, emptyForm, offeredActions, removalPlan } from "../../src/components/incidents/incidentActions"
+import { actionRequest, emptyForm, nextStep, offeredActions, removalPlan } from "../../src/components/incidents/incidentActions"
 import { formatDelta, Incident, IncidentApiError, IncidentsClient, Marker, plainBasis } from "../../src/components/incidents/incidentsApi"
 import { markerRows } from "../../src/components/incidents/markerRows"
 
@@ -142,8 +142,17 @@ describe("the chart point of the sidebar", () => {
 })
 
 describe("incident actions", () => {
-  it("offers the allowed actions it knows, in the card's order", () => {
-    expect(offeredActions(incident())).toStrictEqual(["TAKE", "RESOLVE"])
+  it("offers the allowed actions it knows: a few in the toolbar, the rest under More", () => {
+    expect(offeredActions(incident({ allowedActions: ["RESOLVE", "TAKE", "RECORD_EVIDENCE", "LINK_SIGNAL"] }))).toStrictEqual({
+      toolbar: ["CAUSE", "FIX", "RESOLVE"],
+      more: ["TAKE", "NOTE"],
+    })
+  })
+
+  it("names the next step with the action that does it", () => {
+    const withHint = incident({ allowedActions: ["EDIT"], actionHints: [{ action: "EDIT", reason: "No owner team" }] })
+    expect(nextStep(withHint)).toStrictEqual({ reason: "No owner team", action: "EDIT", label: "Set owner team" })
+    expect(nextStep(incident({ allowedActions: [], actionHints: [{ action: "EDIT", reason: "No owner team" }] }))).toStrictEqual({ reason: "No owner team" })
   })
 
   it("resolves as fixed with the last fix", () => {
@@ -168,11 +177,12 @@ describe("incident actions", () => {
 
   it("records a fix commit on the primary signal and checks the SHA", () => {
     const form = { ...emptyForm(incident()), reason: "The fix merged", sha: "B".repeat(40) }
-    expect(actionRequest("RECORD_EVIDENCE", form, incident())).toStrictEqual({
+    expect(actionRequest("FIX", form, incident())).toStrictEqual({
       path: "/evidence",
       body: { kind: "COMMIT", linkId: "link-1", basis: "The fix merged", commit: { repo: "ultimate", sha: "b".repeat(40), role: "FIX", verdict: "SUSPECTED" } },
     })
-    expect(actionRequest("RECORD_EVIDENCE", { ...form, sha: "abc" }, incident())).toStrictEqual({ missing: "The full 40-character commit SHA" })
+    expect(actionRequest("FIX", { ...form, sha: "abc" }, incident())).toStrictEqual({ missing: "The full 40-character commit SHA" })
+    expect((actionRequest("CAUSE", form, incident()) as { body: { commit: { role: string } } }).body.commit.role).toBe("CAUSE")
   })
 
   it("edits only what changed, with a reason", () => {

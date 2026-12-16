@@ -100,11 +100,12 @@ const marker = (key: string, buildId: string, kind: Marker["markerKind"] = "OBSE
 })
 
 describe("incident rows of the markers of a series", () => {
-  it("lists the incidents at the point first, one row each", () => {
-    const rows = markerRows([marker("QI-1", "10"), marker("QI-2", "13"), marker("QI-2", "20", "RECOVERY")], 13)
-    expect(rows.map((row) => row.key)).toStrictEqual(["QI-2", "QI-1"])
-    expect(rows[0].note).toBe("Primary shift at this point, recovered on 2026-12-07 (build 20)")
-    expect(rows[1].note).toBe("Primary shift on 2026-12-07 (build 10)")
+  it("lists only the incidents marked at the point, one note per kind", () => {
+    const rows = markerRows([marker("QI-1", "10"), marker("QI-2", "13"), marker("QI-2", "13"), marker("QI-3", "13", "RECOVERY")], 13)
+    expect(rows.map((row) => row.key)).toStrictEqual(["QI-2", "QI-3"])
+    expect(rows[0].note).toBe("Primary shift here")
+    expect(rows[1].note).toBe("Recovered here")
+    expect(markerRows([marker("QI-1", "10")], 13)).toStrictEqual([])
   })
 })
 

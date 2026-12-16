@@ -28,7 +28,7 @@
     <span
       v-else-if="rows.length === 0"
       class="text-sm"
-      >No incident on this series in the last {{ WINDOW_DAYS }} days.</span
+      >No incident at this point.</span
     >
     <ul
       v-else
@@ -66,13 +66,14 @@ import { injectOrNull } from "../../shared/injectionKeys"
 import { serverConfiguratorKey } from "../../shared/keys"
 import { chartPointOf } from "./chartPoint"
 import { errorText, IncidentApiError, IncidentsClient, Marker } from "./incidentsApi"
-import { markerRows, WINDOW_DAYS } from "./markerRows"
+import { markerRows } from "./markerRows"
 import IncidentBadge from "./IncidentBadge.vue"
 import LinkIncidentDialog from "./LinkIncidentDialog.vue"
 
 const { data } = defineProps<{ data: InfoData | null }>()
 
 const serverConfigurator = injectOrNull(serverConfiguratorKey)
+const DAY_MS = 24 * 3600 * 1000
 const client = new IncidentsClient()
 const point = computed(() => chartPointOf(data, serverConfigurator?.db, serverConfigurator?.table, globalThis.location.href))
 const available = ref(true)
@@ -90,10 +91,10 @@ async function load() {
   loading.value = true
   try {
     const observation = await client.point(current)
-    const to = new Date()
-    to.setDate(to.getDate() + 1)
-    const from = new Date(observation.point.run.observedAt)
-    from.setDate(from.getDate() - WINDOW_DAYS)
+    // a point's markers are its own run: the observation of its shift or the first recovered run of a check
+    const at = new Date(observation.point.run.observedAt).getTime()
+    const from = new Date(at - DAY_MS)
+    const to = new Date(at + DAY_MS)
     const page = await client.markers([observation.point.series], from.toISOString(), to.toISOString())
     markers.value = page.items
   } catch (e) {

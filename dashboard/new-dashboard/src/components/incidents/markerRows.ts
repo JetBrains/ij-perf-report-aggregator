@@ -1,8 +1,5 @@
 import type { Health, IncidentStatus, Marker, Resolution, Severity } from "./incidentsApi"
 
-/** How far back the sidebar looks for the incidents of a series. */
-export const WINDOW_DAYS = 90
-
 export interface MarkerRow {
   key: string
   status: IncidentStatus
@@ -13,36 +10,26 @@ export interface MarkerRow {
 }
 
 const ROLE_LABELS: Record<Marker["role"], string> = {
-  PRIMARY: "primary",
-  AFFECTED: "affected",
-  SUPPORTING: "supporting",
-  CONTROL: "control",
+  PRIMARY: "Primary",
+  AFFECTED: "Affected",
+  SUPPORTING: "Supporting",
+  CONTROL: "Control",
 }
 
 /**
- * One row per incident of the markers of a series, the incidents marked at buildId first. The note says what the
- * incident saw on this series: the shift, as which role, and where it recovered.
+ * One row per incident marked at the point's build: where the incident saw its shift (as which role) or where its
+ * recovery check passed. Markers of other runs of the series do not belong to the point; the same note of two
+ * signals on one run shows once.
  */
 export function markerRows(markers: Marker[], buildId: number | undefined): MarkerRow[] {
+  if (buildId == undefined) return []
   const byKey = new Map<string, Marker[]>()
-  for (const marker of markers) {
+  for (const marker of markers.filter((m) => m.run.buildId === String(buildId))) {
     byKey.set(marker.key, [...(byKey.get(marker.key) ?? []), marker])
   }
-  const here = (marker: Marker) => buildId != undefined && marker.run.buildId === String(buildId)
-  const rows = [...byKey.values()].map((group) => {
+  return [...byKey.values()].map((group) => {
     const first = group[0]
-    const notes = group.map((marker) => {
-      const where = here(marker) ? "at this point" : `on ${marker.run.observedAt.slice(0, 10)} (build ${marker.run.buildId})`
-      return marker.markerKind === "RECOVERY" ? `recovered ${where}` : `${ROLE_LABELS[marker.role]} shift ${where}`
-    })
-    return {
-      row: { key: first.key, status: first.status, health: first.health, severity: first.severity, resolution: first.resolution, note: capitalize(notes.join(", ")) },
-      atPoint: group.some((marker) => here(marker)),
-    }
+    const notes = new Set(group.map((marker) => (marker.markerKind === "RECOVERY" ? "Recovered here" : `${ROLE_LABELS[marker.role]} shift here`)))
+    return { key: first.key, status: first.status, health: first.health, severity: first.severity, resolution: first.resolution, note: [...notes].join(", ") }
   })
-  return rows.toSorted((a, b) => Number(b.atPoint) - Number(a.atPoint)).map(({ row }) => row)
-}
-
-function capitalize(text: string): string {
-  return text.charAt(0).toUpperCase() + text.slice(1)
 }

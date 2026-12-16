@@ -209,3 +209,45 @@ type Lookups struct {
 	Runs  RunLookup
 	Lanes LaneLookup
 }
+
+// InvestigationUpdate is the state of an investigation IJ Perf runs for an incident: RUNNING, DONE or FAILED.
+type InvestigationUpdate struct {
+	State  string `json:"state"`
+	URL    string `json:"url,omitempty"`
+	Result string `json:"result,omitempty"`
+}
+
+// maxInvestigationResult is the contract's maximum of InvestigationUpdate.result.
+const maxInvestigationResult = 4000
+
+// UpdateInvestigation reports the state of investigation id: PUT /api/v1/sources/ijperf/investigations/{id}.
+func (p Producer) UpdateInvestigation(ctx context.Context, id string, update InvestigationUpdate) error {
+	if runes := []rune(update.Result); len(runes) > maxInvestigationResult {
+		update.Result = string(runes[:maxInvestigationResult-1]) + "…"
+	}
+	body, err := json.Marshal(update)
+	if err != nil {
+		return fmt.Errorf("marshal: %w", err)
+	}
+	url := p.URL + "/api/v1/sources/ijperf/investigations/" + id
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, url, bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+p.Token)
+	client := p.Client
+	if client == nil {
+		client = http.DefaultClient
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("send: %w", err)
+	}
+	defer resp.Body.Close()
+	answer, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if resp.StatusCode >= 300 {
+		return &StatusError{Status: resp.StatusCode, Body: answer}
+	}
+	return nil
+}

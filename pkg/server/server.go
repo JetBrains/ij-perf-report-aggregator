@@ -58,6 +58,8 @@ func Serve(dbUrl string, natsUrl string) error {
 		return err
 	}
 
+	dispatcher := newIncidentDispatcher(dbpool)
+
 	statsServer := &StatsServer{
 		dbUrl: dbUrl,
 	}
@@ -113,8 +115,9 @@ func Serve(dbUrl string, natsUrl string) error {
 	}
 	// Prometheus scrapes the pod itself, and the ingress answers 403 on this path
 	// The measurements of quality incidents check their own service token (INCIDENT_RECOVERY_TOKENS).
+	// The events of quality incidents check Detective's signature (INCIDENT_WEBHOOK_SECRET).
 	isOpenPath := func(path string) bool {
-		return path == "/api/metrics" || path == mcp.MeasurementsPath || auth.IsOAuthPath(path)
+		return path == "/api/metrics" || path == mcp.MeasurementsPath || path == incidents.EventsPath || auth.IsOAuthPath(path)
 	}
 	if authMiddleware := auth.Middleware(authenticator, isOpenPath); authMiddleware != nil {
 		router.Use(authMiddleware)
@@ -172,7 +175,7 @@ func Serve(dbUrl string, natsUrl string) error {
 			r.Get("/list", meta.CreateGetLlmAnalysisList(dbpool))
 			r.Get("/matches", meta.CreateGetLlmAnalysisMatches(dbpool, statsServer))
 			r.Get("/{id}", meta.CreateGetLlmAnalysisById(dbpool))
-			r.Patch("/{id}", meta.CreatePatchLlmAnalysisRun(dbpool))
+			r.Patch("/{id}", meta.CreatePatchLlmAnalysisRun(dbpool, dispatcher.Finished))
 			r.Post("/{id}/createIssue", meta.CreatePostCreateIssueByAnalysis(dbpool))
 			r.Post("/{id}/linkIssue", meta.CreatePostLinkIssueByAnalysis(dbpool))
 			r.Post("/{id}/feedback", meta.CreatePostAnalysisFeedback(dbpool))
@@ -197,7 +200,7 @@ func Serve(dbUrl string, natsUrl string) error {
 	if err != nil {
 		return err
 	}
-	if err := registerIncidents(router, authenticator, lookups); err != nil {
+	if err := registerIncidents(router, authenticator, lookups, dispatcher); err != nil {
 		return err
 	}
 
@@ -363,7 +366,25 @@ func shutdownHttpServer(server *http.Server, shutdownTimeout time.Duration) {
 }
 
 // registerIncidents mounts the gateway to Detective's quality incidents when it is configured (incidents.ConfigFromEnv).
-func registerIncidents(router chi.Router, authenticator *auth.Authenticator, lookups contract.Lookups) error {
+// newIncidentDispatcher runs the investigations of IJ Perf's points as LLM analyses; it reports to Detective with the
+// producer token, so it does nothing without one.
+func newIncidentDispatcher(dbpool *pgxpool.Pool) *incidents.Dispatcher {
+	producer, _ := contract.ProducerFromEnv()
+	return &incidents.Dispatcher{
+		Producer: producer,
+		Store:    incidents.PgAnalysisStore{DB: dbpool},
+		Start: func(ctx context.Context, request meta.LLMAnalysisRequest) (int, error) {
+			run, _, err := meta.StartLlmAnalysis(ctx, dbpool, request, "")
+			return run.Id, err
+		},
+		Read: func(ctx context.Context, id int) (*meta.LlmAnalysisDetails, error) {
+			return meta.GetLlmAnalysis(ctx, dbpool, id)
+		},
+		DashboardURL: strings.TrimRight(contract.EnvOr("INCIDENT_DASHBOARD_URL", "https://ij-perf.labs.jb.gg"), "/"),
+	}
+}
+
+func registerIncidents(router chi.Router, authenticator *auth.Authenticator, lookups contract.Lookups, dispatcher *incidents.Dispatcher) error {
 	config, enabled, err := incidents.ConfigFromEnv()
 	if err != nil {
 		return err
@@ -389,6 +410,9 @@ func registerIncidents(router chi.Router, authenticator *auth.Authenticator, loo
 		router.Handle(incidents.ObservePath, incidents.ObserveHandler(config, producer, lookups.Runs, identify))
 		router.Handle(incidents.PointPath, incidents.PointHandler(config, producer, lookups.Runs, identify))
 		router.Handle(incidents.MarkersPath, incidents.MarkersHandler(config, producer, lookups.Lanes, identify))
+		if secret := incidents.WebhookSecretFromEnv(); len(secret) > 0 {
+			router.Handle(incidents.EventsPath, incidents.EventsHandler(secret, dispatcher))
+		}
 	}
 	return nil
 }

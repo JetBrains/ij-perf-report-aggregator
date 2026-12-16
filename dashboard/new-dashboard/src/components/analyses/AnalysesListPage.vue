@@ -470,6 +470,18 @@ function clearFilters(): void {
   }
 }
 
+// ?analysis=<id> opens that analysis: the link of an incident's investigation that IJ Perf runs as an analysis
+watch(
+  () => route.query["analysis"],
+  (value) => {
+    const id = Number(value)
+    if (!Number.isInteger(id) || id <= 0) return
+    selectedAnalysisId.value = id
+    dialogVisible.value = true
+  },
+  { immediate: true }
+)
+
 function onRowClick(event: { data: LlmAnalysisListItem }): void {
   selectedAnalysisId.value = event.data.id
   dialogVisible.value = true

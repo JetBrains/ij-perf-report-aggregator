@@ -149,66 +149,66 @@ func CreatePostStartLlmAnalysis(metaDb *pgxpool.Pool) http.HandlerFunc {
 			}
 		}
 
-		userEmail := request.Header.Get("X-Auth-Request-Email")
-
-		fallBackToTCCommitsRangeIfMissing(request.Context(), &llmAnalysisRequest)
-		extendRangeAcrossGap(request.Context(), &llmAnalysisRequest)
-
-		id, createdAt, err := insertLlmAnalysisRow(request.Context(), metaDb, llmAnalysisRequest, userEmail)
+		run, status, err := StartLlmAnalysis(request.Context(), metaDb, llmAnalysisRequest, request.Header.Get("X-Auth-Request-Email"))
 		if err != nil {
-			http.Error(writer, "Failed to insert LLM analysis row: "+err.Error(), http.StatusInternalServerError)
+			http.Error(writer, err.Error(), status)
 			return
 		}
-
-		analysisData, err := json.Marshal(llmAnalysisRequest)
-		if err != nil {
-			http.Error(writer, "Failed to marshal analysis data: "+err.Error(), http.StatusInternalServerError)
-			return
-		}
-
-		buildParams := map[string]string{
-			"llm.analysis.id": strconv.Itoa(id),
-			"analysis.data":   string(analysisData),
-		}
-		if userEmail != "" {
-			buildParams["user.email"] = userEmail
-		}
-		if llmAnalysisRequest.DashboardLink != nil && *llmAnalysisRequest.DashboardLink != "" {
-			if link := buildDashboardLink(*llmAnalysisRequest.DashboardLink, llmAnalysisRequest.CurrentBuildId, id); link != "" {
-				buildParams["dashboard.link"] = link
-			}
-		}
-
-		buildResp, err := teamCityClient.startBuild(request.Context(), "ijplatform_master_PerformanceDegradationAnalyzer", buildParams)
-		if err != nil || buildResp == nil || buildResp.Id == 0 {
-			markLlmAnalysisFailed(request.Context(), metaDb, id)
-			if err != nil {
-				http.Error(writer, "Failed to start LLM analysis: "+err.Error(), http.StatusInternalServerError)
-			} else {
-				http.Error(writer, "TC response doesn't have a build id", http.StatusInternalServerError)
-			}
-			return
-		}
-
-		runBuildId := strconv.FormatInt(buildResp.Id, 10)
-		if err := updateLlmAnalysisRun(request.Context(), metaDb, id, LlmAnalysisRunPatch{
-			RunBuildId: &runBuildId,
-		}); err != nil {
-			http.Error(writer, "Failed to update LLM analysis run: "+err.Error(), http.StatusInternalServerError)
-			return
-		}
-
 		writer.Header().Set("Content-Type", "application/json")
-		if err := json.NewEncoder(writer).Encode(LlmAnalysisRun{
-			Id:         id,
-			CreatedAt:  createdAt.Format(time.RFC3339),
-			RunBuildId: runBuildId,
-			State:      string(LlmAnalysisStateInProgress),
-		}); err != nil {
+		if err := json.NewEncoder(writer).Encode(run); err != nil {
 			http.Error(writer, "Failed to write response: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
 	}
+}
+
+// StartLlmAnalysis stores an analysis and starts its TeamCity job; on failure it answers the HTTP status to report.
+func StartLlmAnalysis(ctx context.Context, metaDb *pgxpool.Pool, llmAnalysisRequest LLMAnalysisRequest, userEmail string) (LlmAnalysisRun, int, error) {
+	fallBackToTCCommitsRangeIfMissing(ctx, &llmAnalysisRequest)
+	extendRangeAcrossGap(ctx, &llmAnalysisRequest)
+
+	id, createdAt, err := insertLlmAnalysisRow(ctx, metaDb, llmAnalysisRequest, userEmail)
+	if err != nil {
+		return LlmAnalysisRun{}, http.StatusInternalServerError, fmt.Errorf("failed to insert LLM analysis row: %w", err)
+	}
+
+	analysisData, err := json.Marshal(llmAnalysisRequest)
+	if err != nil {
+		return LlmAnalysisRun{}, http.StatusInternalServerError, fmt.Errorf("failed to marshal analysis data: %w", err)
+	}
+
+	buildParams := map[string]string{
+		"llm.analysis.id": strconv.Itoa(id),
+		"analysis.data":   string(analysisData),
+	}
+	if userEmail != "" {
+		buildParams["user.email"] = userEmail
+	}
+	if llmAnalysisRequest.DashboardLink != nil && *llmAnalysisRequest.DashboardLink != "" {
+		if link := buildDashboardLink(*llmAnalysisRequest.DashboardLink, llmAnalysisRequest.CurrentBuildId, id); link != "" {
+			buildParams["dashboard.link"] = link
+		}
+	}
+
+	buildResp, err := teamCityClient.startBuild(ctx, "ijplatform_master_PerformanceDegradationAnalyzer", buildParams)
+	if err != nil || buildResp == nil || buildResp.Id == 0 {
+		markLlmAnalysisFailed(ctx, metaDb, id)
+		if err != nil {
+			return LlmAnalysisRun{Id: id}, http.StatusInternalServerError, fmt.Errorf("failed to start LLM analysis: %w", err)
+		}
+		return LlmAnalysisRun{Id: id}, http.StatusInternalServerError, errors.New("TC response doesn't have a build id")
+	}
+
+	runBuildId := strconv.FormatInt(buildResp.Id, 10)
+	if err := updateLlmAnalysisRun(ctx, metaDb, id, LlmAnalysisRunPatch{RunBuildId: &runBuildId}); err != nil {
+		return LlmAnalysisRun{Id: id}, http.StatusInternalServerError, fmt.Errorf("failed to update LLM analysis run: %w", err)
+	}
+	return LlmAnalysisRun{
+		Id:         id,
+		CreatedAt:  createdAt.Format(time.RFC3339),
+		RunBuildId: runBuildId,
+		State:      string(LlmAnalysisStateInProgress),
+	}, http.StatusOK, nil
 }
 
 func CreateGetLlmAnalysisRuns(metaDb *pgxpool.Pool) http.HandlerFunc {
@@ -382,6 +382,11 @@ func CreateGetLlmAnalysisById(metaDb *pgxpool.Pool) http.HandlerFunc {
 	}
 }
 
+// GetLlmAnalysis is the analysis of id, or nil when there is none.
+func GetLlmAnalysis(ctx context.Context, metaDb *pgxpool.Pool, id int) (*LlmAnalysisDetails, error) {
+	return getAnalysisById(ctx, metaDb, id)
+}
+
 func getAnalysisById(ctx context.Context, metaDb *pgxpool.Pool, id int) (*LlmAnalysisDetails, error) {
 	const sql = "SELECT id, created_at, project, metric, current_build_id, prev_build_id, " +
 		"current_value, previous_value, user_name, user_email, " +
@@ -425,7 +430,10 @@ func getAnalysisById(ctx context.Context, metaDb *pgxpool.Pool, id int) (*LlmAna
 	return &details, nil
 }
 
-func CreatePatchLlmAnalysisRun(metaDb *pgxpool.Pool) http.HandlerFunc {
+// LlmAnalysisFinished is told the id of an analysis whose job reported a terminal state.
+type LlmAnalysisFinished func(ctx context.Context, id int, state LlmAnalysisState)
+
+func CreatePatchLlmAnalysisRun(metaDb *pgxpool.Pool, onFinished LlmAnalysisFinished) http.HandlerFunc {
 	return func(writer http.ResponseWriter, request *http.Request) {
 		id, err := strconv.Atoi(chi.URLParam(request, "id"))
 		if err != nil || id <= 0 {
@@ -458,6 +466,9 @@ func CreatePatchLlmAnalysisRun(metaDb *pgxpool.Pool) http.HandlerFunc {
 		// Best-effort: a tagging failure must not fail the request.
 		if patch.State != nil && (*patch.State == LlmAnalysisStateSuccess) {
 			tagAnalysedYtIssue(request.Context(), metaDb, id)
+		}
+		if patch.State != nil && *patch.State != LlmAnalysisStateInProgress && onFinished != nil {
+			onFinished(request.Context(), id, *patch.State)
 		}
 
 		writer.WriteHeader(http.StatusNoContent)

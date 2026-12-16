@@ -43,6 +43,15 @@ IJ Perf is the producer and the gateway of Detective's quality incidents (contra
   (emails that may resolve as accepted risk). With the producer token it also stores a chart point as a MANUAL
   observation (`POST /api/incidents/observe`, `/api/incidents/point`), reading the values from ClickHouse.
 - Detective's recovery checks read `POST /api/v1/perf/measurements/query` with a token of `INCIDENT_RECOVERY_TOKENS`.
+- Detective's outbox events arrive at `POST /api/incidents/events`, signed with `INCIDENT_WEBHOOK_SECRET`
+  (`X-Detective-Signature: sha256=<hex HMAC of the body>`). An `incident.investigation_requested` of a point runs as
+  one LLM analysis of the degradation (table `incident_analyses`, `db-schema/meta/incident_analyses.sql`); IJ Perf
+  reports it RUNNING, then DONE with the analysis' comment and suspected commits, or FAILED, through
+  `PUT /api/v1/sources/ijperf/investigations/{id}` with the producer token. A bisect is not started from an event:
+  it needs the test patterns and commits the chart's Bisect dialog picks. `INCIDENT_DASHBOARD_URL` (default
+  `https://ij-perf.labs.jb.gg`) is the base of the analysis links.
+- Charts show the incidents of their points as pins (`POST /api/incidents/markers`): violet where an incident saw the
+  shift, teal where its recovery check passed, grey once resolved.
 - Observations name the machine by its hardware group, so the detector, chart points and recovery reads agree.
 - Dashboard: the point sidebar lists the incidents of the series and adds the point to an incident; `/incidents` is
   the queue and `/incidents/:key` the card. Locally `INCIDENT_LOCAL_USER` stands for the signed-in person (never in a

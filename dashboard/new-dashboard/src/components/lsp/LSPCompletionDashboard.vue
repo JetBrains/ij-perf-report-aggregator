@@ -11,6 +11,7 @@
       <GroupProjectsChart
         v-for="chart in charts"
         :key="chart.definition.label"
+        :description="chart.definition.description"
         :label="chart.definition.label"
         :measure="chart.definition.measure"
         :projects="chart.projects"

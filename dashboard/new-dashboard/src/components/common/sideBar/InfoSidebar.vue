@@ -255,6 +255,8 @@
         collapsed
       />
 
+      <PointIncidents :data="data" />
+
       <div class="flex gap-5 text-base text-primary dark:text-primary-dark">
         <a
           class="flex gap-1.5 items-center transition duration-150 ease-out hover:text-darker cursor-pointer"
@@ -410,6 +412,7 @@ import { dbTypeStore } from "../../../shared/dbTypes"
 import { computedAsync } from "@vueuse/core"
 import LlmAnalysisRuns from "../llmAnalysis/LlmAnalysisRuns.vue"
 import LlmAnalysisMatches from "../llmAnalysis/LlmAnalysisMatches.vue"
+import PointIncidents from "../../incidents/PointIncidents.vue"
 
 const { timerangeConfigurator } = defineProps<{
   timerangeConfigurator: TimeRangeConfigurator

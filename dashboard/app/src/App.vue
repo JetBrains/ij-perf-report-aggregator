@@ -8,7 +8,8 @@
         route.path.startsWith('/metrics') ||
         route.path.startsWith('/bisect') ||
         route.path.startsWith('/owners') ||
-        route.path.startsWith('/analyses')
+        route.path.startsWith('/analyses') ||
+        route.path.startsWith('/incidents')
       "
     >
       <keep-alive

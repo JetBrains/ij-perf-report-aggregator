@@ -264,6 +264,7 @@ enum ROUTES {
   BisectLauncher = "/bisect/launcher",
   OwnersTest = "/owners/test",
   LlmAnalyses = "/analyses",
+  Incidents = "/incidents",
 }
 
 export interface Tab {
@@ -1375,6 +1376,17 @@ export function getNewDashboardRoutes(): ParentRouteRecord[] {
           path: ROUTES.LlmAnalyses,
           component: () => import("./components/analyses/AnalysesListPage.vue"),
           meta: { pageTitle: "LLM Analyses" },
+        },
+        {
+          path: ROUTES.Incidents,
+          component: () => import("./components/incidents/IncidentsQueuePage.vue"),
+          meta: { pageTitle: "Quality incidents" },
+        },
+        {
+          path: `${ROUTES.Incidents}/:key`,
+          component: () => import("./components/incidents/IncidentPage.vue"),
+          meta: { pageTitle: "Quality incident" },
+          props: (route) => ({ incidentKey: route.params["key"] }),
         },
       ],
     },

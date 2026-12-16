@@ -9,6 +9,11 @@ import { injectOrError, serverUrlObservableKey } from "../shared/injectionKeys"
 export class ServerWithCompressConfigurator implements ServerConfigurator {
   static getDefaultServerUrl(): string {
     const hostname = window.location.hostname
+    // `VITE_IJPERF_SERVER_URL=http://localhost:9044 pnpm vite serve` runs the dashboard against a local backend
+    const localServer = import.meta.env["VITE_IJPERF_SERVER_URL"] as string | undefined
+    if (hostname === "localhost" && localServer) {
+      return localServer
+    }
     if (hostname === "ij-perf-api.labs.jb.gg" || hostname === "localhost") {
       return "https://ij-perf-api.labs.jb.gg"
     }

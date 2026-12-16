@@ -1,0 +1,115 @@
+<template>
+  <div
+    v-if="available && point"
+    class="flex flex-col gap-2 pt-3 border-t border-gray-200 dark:border-gray-700"
+  >
+    <div class="flex items-center justify-between gap-2">
+      <span class="flex gap-1.5 items-center font-medium text-gray-700 dark:text-gray-200">
+        <FireIcon class="w-4 h-4" />
+        Incidents
+      </span>
+      <Button
+        size="small"
+        outlined
+        label="Add to incident"
+        @click="showDialog = true"
+      />
+    </div>
+    <span
+      v-if="loading"
+      class="text-sm"
+      >Loading…</span
+    >
+    <span
+      v-else-if="error"
+      class="text-sm text-red-600 dark:text-red-400"
+      >{{ error }}</span
+    >
+    <span
+      v-else-if="rows.length === 0"
+      class="text-sm"
+      >No incident on this series in the last {{ WINDOW_DAYS }} days.</span
+    >
+    <ul
+      v-else
+      class="flex flex-col gap-1.5"
+    >
+      <li
+        v-for="row in rows"
+        :key="row.key"
+        class="flex flex-col gap-0.5"
+      >
+        <IncidentBadge
+          :incident-key="row.key"
+          :status="row.status"
+          :health="row.health"
+          :severity="row.severity"
+          :resolution="row.resolution"
+        />
+        <span class="text-xs">{{ row.note }}</span>
+      </li>
+    </ul>
+    <LinkIncidentDialog
+      v-if="showDialog && point"
+      v-model:visible="showDialog"
+      :point="point"
+      @linked="load"
+    />
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, ref, watch } from "vue"
+import type { InfoData } from "../common/sideBar/InfoSidebar"
+import { injectOrNull } from "../../shared/injectionKeys"
+import { serverConfiguratorKey } from "../../shared/keys"
+import { chartPointOf } from "./chartPoint"
+import { errorText, IncidentApiError, IncidentsClient, Marker } from "./incidentsApi"
+import { markerRows, WINDOW_DAYS } from "./markerRows"
+import IncidentBadge from "./IncidentBadge.vue"
+import LinkIncidentDialog from "./LinkIncidentDialog.vue"
+
+const { data } = defineProps<{ data: InfoData | null }>()
+
+const serverConfigurator = injectOrNull(serverConfiguratorKey)
+const client = new IncidentsClient()
+const point = computed(() => chartPointOf(data, serverConfigurator?.db, serverConfigurator?.table, globalThis.location.href))
+const available = ref(true)
+const loading = ref(false)
+const error = ref<string | null>(null)
+const markers = ref<Marker[]>([])
+const rows = computed(() => markerRows(markers.value, point.value?.buildId))
+const showDialog = ref(false)
+
+async function load() {
+  const current = point.value
+  markers.value = []
+  error.value = null
+  if (current == null) return
+  loading.value = true
+  try {
+    const observation = await client.point(current)
+    const to = new Date()
+    to.setDate(to.getDate() + 1)
+    const from = new Date(observation.point.run.observedAt)
+    from.setDate(from.getDate() - WINDOW_DAYS)
+    const page = await client.markers([observation.point.series], from.toISOString(), to.toISOString())
+    markers.value = page.items
+  } catch (e) {
+    // the gateway is off (404 on its paths) or the person may not use it: no section at all
+    if (e instanceof IncidentApiError && (e.status === 404 || e.status === 401) && e.code !== "not_found") {
+      available.value = false
+    } else {
+      error.value = errorText(e)
+    }
+  } finally {
+    loading.value = false
+  }
+}
+
+watch(
+  () => (point.value == null ? null : JSON.stringify({ ...point.value, chartUrl: "" })),
+  () => void load(),
+  { immediate: true }
+)
+</script>

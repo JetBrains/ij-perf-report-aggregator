@@ -47,6 +47,13 @@
     </div>
     <div class="flex items-center">
       <router-link
+        v-tooltip.bottom="'Quality incidents'"
+        to="/incidents"
+        class="mr-2 flex items-center"
+      >
+        <FireIcon class="w-7 h-7 text-primary dark:text-primary-dark" />
+      </router-link>
+      <router-link
         v-tooltip.bottom="'LLM analyses'"
         to="/analyses?show=myOnly"
         target="_blank"

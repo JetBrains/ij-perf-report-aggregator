@@ -113,10 +113,46 @@
       </section>
 
       <section
-        v-if="(incident.issues ?? []).length > 0 || (incident.investigations ?? []).length > 0"
+        v-if="(incident.investigations ?? []).length > 0"
         class="flex flex-col gap-1.5"
       >
-        <h2 class="font-semibold">Issues and investigations</h2>
+        <h2 class="font-semibold">Investigations</h2>
+        <div class="flex flex-col divide-y divide-gray-200 rounded border border-gray-200 dark:divide-gray-700 dark:border-gray-700">
+          <div
+            v-for="investigation in incident.investigations"
+            :key="investigation.id"
+            class="flex flex-col gap-1 px-3 py-2"
+          >
+            <div class="flex items-center justify-between gap-3">
+              <span class="flex items-center gap-2">
+                <span class="font-medium">{{ investigationRow(investigation).kind }}</span>
+                <span
+                  class="rounded px-1.5 py-0.5 text-xs font-medium"
+                  :class="investigationRow(investigation).tone"
+                  >{{ investigationRow(investigation).state }}</span
+                >
+              </span>
+              <a
+                :href="investigation.url"
+                target="_blank"
+                class="text-primary dark:text-primary-dark"
+                >Open</a
+              >
+            </div>
+            <span
+              v-if="investigation.result"
+              class="whitespace-pre-line text-gray-600 dark:text-gray-300"
+              >{{ investigation.result }}</span
+            >
+          </div>
+        </div>
+      </section>
+
+      <section
+        v-if="(incident.issues ?? []).length > 0"
+        class="flex flex-col gap-1.5"
+      >
+        <h2 class="font-semibold">Issues</h2>
         <span
           v-for="issue in incident.issues"
           :key="issue.issueKey"
@@ -124,41 +160,43 @@
           <a
             :href="issue.url"
             target="_blank"
-            class="text-primary dark:text-primary-dark"
+            class="font-medium text-primary dark:text-primary-dark"
             >{{ issue.issueKey }}</a
           >
-          <span class="text-gray-500 dark:text-gray-400"> · {{ issue.role === "PRIMARY" ? "main issue" : "related" }}{{ issue.state ? ` · ${issue.state}` : "" }}</span>
-        </span>
-        <span
-          v-for="investigation in incident.investigations"
-          :key="investigation.id"
-        >
-          <a
-            :href="investigation.url"
-            target="_blank"
-            class="text-primary dark:text-primary-dark"
-            >{{ investigation.id }}</a
+          <span class="text-gray-500 dark:text-gray-400">
+            · {{ issue.role === "PRIMARY" ? "main issue" : "related" }} · {{ issue.stale ? "not synced from YouTrack yet" : (issue.state ?? "no state") }}</span
           >
-          <span class="text-gray-500 dark:text-gray-400"> · {{ investigation.state.toLowerCase() }}</span>
-          <span v-if="investigation.result"> — {{ investigation.result }}</span>
         </span>
       </section>
 
-      <section class="flex flex-col gap-1">
+      <section class="flex flex-col gap-1.5">
         <h2 class="font-semibold">History</h2>
-        <span
-          v-for="item in shownHistory"
-          :key="item.id"
-        >
-          <span class="text-gray-500 dark:text-gray-400">{{ item.at.slice(0, 16).replace("T", " ") }}</span>
-          {{ item.actor }} {{ item.action.toLowerCase().replaceAll("_", " ") }}<template v-if="item.reason"> — {{ item.reason }}</template>
-        </span>
+        <div class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5">
+          <template
+            v-for="item in shownHistory"
+            :key="item.id"
+          >
+            <span
+              v-tooltip.top="item.at"
+              class="text-gray-500 dark:text-gray-400"
+              >{{ shortTime(item.at) }}</span
+            >
+            <span>
+              <span class="font-medium">{{ actorName(item.actor) }}</span> {{ activityText(item, incident) }}
+              <span
+                v-if="item.reason"
+                class="text-gray-500 dark:text-gray-400"
+                >— “{{ item.reason }}”</span
+              >
+            </span>
+          </template>
+        </div>
         <button
           v-if="history.length > HISTORY_SHOWN && !allHistory"
           class="self-start text-primary dark:text-primary-dark"
           @click="allHistory = true"
         >
-          Show all {{ history.length }}
+          Show all {{ history.length }} entries
         </button>
       </section>
 
@@ -180,6 +218,7 @@
 import { MenuMethods } from "openvue/menu"
 import { computed, ref, useTemplateRef, watch } from "vue"
 import { useRouter } from "vue-router"
+import { activityText, actorName, investigationRow, shortTime } from "./activityText"
 import { ACTION_LABELS, IncidentAction, nextStep, offeredActions } from "./incidentActions"
 import { Activity, errorText, Incident, IncidentsClient, INCIDENTS_ROUTE, Versioned } from "./incidentsApi"
 import IncidentActionDialog from "./IncidentActionDialog.vue"

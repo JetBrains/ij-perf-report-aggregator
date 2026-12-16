@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { DBType, InfoData } from "../../src/components/common/sideBar/InfoSidebar"
 import { AccidentsConfigurator, rangeDays } from "../../src/configurators/accidents/AccidentsConfigurator"
+import { activityText, actorName, investigationRow, shortTime } from "../../src/components/incidents/activityText"
 import { chartPointOf } from "../../src/components/incidents/chartPoint"
 import { actionRequest, emptyForm, nextStep, offeredActions, removalPlan } from "../../src/components/incidents/incidentActions"
 import { formatDelta, Incident, IncidentApiError, IncidentsClient, Marker, plainBasis } from "../../src/components/incidents/incidentsApi"
@@ -279,5 +280,36 @@ describe("removing a chart point from an incident", () => {
   it("needs a reason to delete", () => {
     expect(actionRequest("DELETE", emptyForm(incident()), incident())).toStrictEqual({ missing: "Why the incident should go" })
     expect(actionRequest("DELETE", { ...emptyForm(incident()), reason: "Noise" }, incident())).toStrictEqual({ path: "/delete", body: { reason: "Noise" } })
+  })
+})
+
+function entry(action: string, details: Record<string, string> = {}) {
+  return { id: "a", at: "2026-12-16T10:00:00Z", actor: "alice@example.com", action, details }
+}
+
+describe("the history of an incident in words", () => {
+  const withPoint = incident({ links: [linkAt("link-2", "AFFECTED", "13")], investigations: [{ id: "inv-1", state: "DONE", url: "https://ijperf/analyses?analysis=1" }] })
+
+  it("names the points, the services and the outcomes", () => {
+    expect(activityText(entry("SIGNAL_LINKED", { linkId: "link-2", role: "AFFECTED" }), withPoint)).toBe("added petclinic · openProject (build 13) (affected)")
+    expect(activityText(entry("SIGNAL_DETACHED", { linkId: "link-9" }), withPoint)).toBe("removed a point")
+    expect(activityText(entry("ASSIGNMENT_TAKE"), withPoint)).toBe("took the incident")
+    expect(activityText(entry("INVESTIGATION_UPDATED", { investigationId: "inv-1", to: "DONE" }), withPoint)).toBe("LLM analysis finished")
+    expect(activityText(entry("RESOLVED", { resolution: "FIXED" }), withPoint)).toBe("resolved it as fixed")
+  })
+
+  it("names services and people", () => {
+    expect(actorName("ijperf")).toBe("IJ Perf")
+    expect(actorName("alice@example.com")).toBe("alice")
+  })
+
+  it("tells what an investigation is and how it stands", () => {
+    expect(investigationRow({ id: "inv-1", state: "DONE", url: "https://ijperf/analyses?analysis=1" })).toMatchObject({ kind: "LLM analysis", state: "Done" })
+    expect(investigationRow({ id: "inv-2", state: "LINKED", url: "https://detective/investigations/7" })).toMatchObject({ kind: "Detective investigation", state: "Linked" })
+  })
+
+  it("shortens the time of today's entries", () => {
+    expect(shortTime("2026-12-16T10:05:00", new Date("2026-12-16T12:00:00"))).toBe("10:05")
+    expect(shortTime("2026-12-14T10:05:00", new Date("2026-12-16T12:00:00"))).toBe("14 Dec, 10:05")
   })
 })

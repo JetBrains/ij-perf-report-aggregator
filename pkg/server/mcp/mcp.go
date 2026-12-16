@@ -40,8 +40,9 @@ type chRows interface {
 // Register opens a long-lived ClickHouse connection pool, builds the MCP server,
 // and mounts the Streamable HTTP handler at /api/mcp (and /api/mcp/* for session
 // continuation) on the given handle function. The /api/ prefix matches the
-// existing ingress routing used by the deployed backend.
-func Register(dbUrl string, handle func(string, http.Handler)) error {
+// existing ingress routing used by the deployed backend. The same service serves MeasurementsPath, the recovery
+// reads of quality incidents, to the callers of measurements.
+func Register(dbUrl string, handle func(string, http.Handler), measurements MeasurementsConfig) error {
 	conn, err := clickhouse.Open(&clickhouse.Options{
 		Addr: []string{dbUrl},
 		Auth: clickhouse.Auth{Database: "system"},
@@ -68,6 +69,7 @@ func Register(dbUrl string, handle func(string, http.Handler)) error {
 	)
 	handle("/api/mcp", handler)
 	handle("/api/mcp/*", handler)
+	handle(MeasurementsPath, s.measurementsHandler(measurements))
 	return nil
 }
 

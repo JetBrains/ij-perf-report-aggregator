@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -107,7 +108,10 @@ func Serve(dbUrl string, natsUrl string) error {
 		oauthServer = auth.NewOAuthServer(authenticator, dbpool)
 	}
 	// Prometheus scrapes the pod itself, and the ingress answers 403 on this path
-	isOpenPath := func(path string) bool { return path == "/api/metrics" || auth.IsOAuthPath(path) }
+	// The measurements of quality incidents check their own service token (INCIDENT_RECOVERY_TOKENS).
+	isOpenPath := func(path string) bool {
+		return path == "/api/metrics" || path == mcp.MeasurementsPath || auth.IsOAuthPath(path)
+	}
 	if authMiddleware := auth.Middleware(authenticator, isOpenPath); authMiddleware != nil {
 		router.Use(authMiddleware)
 	}
@@ -181,7 +185,11 @@ func Serve(dbUrl string, natsUrl string) error {
 	router.Post("/api/evaluateMetric*", statsServer.CreateProcessMetricDataHandler())
 	router.Post("/api/compareByOwner", statsServer.CreateCompareByOwnerHandler(dbpool))
 
-	if err := mcp.Register(dbUrl, router.Handle); err != nil {
+	measurements := mcp.MeasurementsConfig{
+		Tokens: strings.Split(os.Getenv("INCIDENT_RECOVERY_TOKENS"), ","),
+		CI:     strings.TrimSpace(os.Getenv("INCIDENT_CI_ID")),
+	}
+	if err := mcp.Register(dbUrl, router.Handle, measurements); err != nil {
 		return err
 	}
 

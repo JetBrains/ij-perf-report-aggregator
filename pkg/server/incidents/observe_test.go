@@ -1,11 +1,13 @@
 package incidents
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	contract "github.com/JetBrains/ij-perf-report-aggregator/pkg/incidents"
 	"github.com/stretchr/testify/assert"
@@ -13,9 +15,22 @@ import (
 )
 
 const pointBody = `{"db":"perfintDev","table":"idea","project":"petclinic","metric":"openProject","branch":"master",
-	"machine":"intellij-linux-performance-aws-i-0abc","mode":"","buildType":"ijperf.idea",
-	"run":{"buildId":13,"observedAt":1765172800000,"value":130},"previous":{"buildId":12,"observedAt":1765086400000,"value":100},
+	"machine":"intellij-linux-performance-aws-i-0abc","mode":"","buildId":13,"previousBuildId":12,
 	"chartUrl":"http://localhost:5175/intellij/testsDev?project=petclinic"}`
+
+var pointRuns = map[uint64]contract.PointRun{
+	13: {BuildID: 13, BuildType: "ijperf.idea", ObservedAt: time.UnixMilli(1765172800000), Value: 130},
+	12: {BuildID: 12, BuildType: "ijperf.idea", ObservedAt: time.UnixMilli(1765086400000), Value: 100},
+}
+
+func lookup(runs map[uint64]contract.PointRun, seen *contract.PointQuery) contract.RunLookup {
+	return func(_ context.Context, q contract.PointQuery) (map[uint64]contract.PointRun, error) {
+		if seen != nil {
+			*seen = q
+		}
+		return runs, nil
+	}
+}
 
 func producerFor(t *testing.T, status int, answer string) (contract.Producer, *[]contract.Observation) {
 	t.Helper()
@@ -38,8 +53,13 @@ func producerFor(t *testing.T, status int, answer string) (contract.Producer, *[
 
 func observe(t *testing.T, producer contract.Producer, body string) *httptest.ResponseRecorder {
 	t.Helper()
+	return observeWith(t, producer, lookup(pointRuns, nil), body)
+}
+
+func observeWith(t *testing.T, producer contract.Producer, runs contract.RunLookup, body string) *httptest.ResponseRecorder {
+	t.Helper()
 	response := httptest.NewRecorder()
-	ObserveHandler(config("unused"), producer, asPerson("alice@example.com")).
+	ObserveHandler(config("unused"), producer, runs, asPerson("alice@example.com")).
 		ServeHTTP(response, httptest.NewRequest(http.MethodPost, ObservePath, strings.NewReader(body)))
 	return response
 }
@@ -47,9 +67,14 @@ func observe(t *testing.T, producer contract.Producer, body string) *httptest.Re
 func TestObserveStoresTheChartPoint(t *testing.T) {
 	t.Parallel()
 	producer, stored := producerFor(t, http.StatusOK, "")
-	response := observe(t, producer, pointBody)
+	var seen contract.PointQuery
+	response := observeWith(t, producer, lookup(pointRuns, &seen), pointBody)
 
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	assert.Equal(t, contract.PointQuery{
+		DB: "perfintDev", Table: "idea", Project: "petclinic", Metric: "openProject", Branch: "master",
+		Machine: "intellij-linux-performance-aws-i-0abc", BuildIDs: []uint64{13, 12},
+	}, seen, "the run is read on the machine of the point")
 	assert.Contains(t, response.Body.String(), `"signalId":"p7"`)
 	require.Len(t, *stored, 1)
 	o := (*stored)[0]
@@ -59,6 +84,8 @@ func TestObserveStoresTheChartPoint(t *testing.T) {
 	assert.Equal(t, "Linux EC2 C6id.8xlarge (32 vCPU Xeon, 64 GB)", o.Point.Series.Machine, "the lane of the recovery checks")
 	assert.Equal(t, "default", o.Point.Series.Mode)
 	assert.Equal(t, "13", o.Point.Run.BuildID)
+	assert.Equal(t, "ijperf.idea", o.Point.Series.BuildType)
+	assert.Equal(t, contract.Estimate{Value: 130, N: 1}, o.After)
 	assert.Equal(t, "12", o.PreviousRun.BuildID)
 	assert.Equal(t, contract.Estimate{Value: 100, N: 1}, *o.Before)
 	assert.True(t, strings.HasPrefix(o.ObservationID, "ijperf-manual-"))
@@ -70,7 +97,7 @@ func TestObserveStoresTheChartPoint(t *testing.T) {
 func TestObserveWithoutThePreviousRun(t *testing.T) {
 	t.Parallel()
 	producer, stored := producerFor(t, http.StatusOK, "")
-	body := strings.Replace(pointBody, `,"previous":{"buildId":12,"observedAt":1765086400000,"value":100}`, "", 1)
+	body := strings.Replace(pointBody, `,"previousBuildId":12`, "", 1)
 	require.Equal(t, http.StatusOK, observe(t, producer, body).Code)
 	o := (*stored)[0]
 	assert.Equal(t, "UNKNOWN", o.Boundary)
@@ -90,12 +117,20 @@ func TestObserveRefusesAnIncompletePoint(t *testing.T) {
 	t.Parallel()
 	producer, stored := producerFor(t, http.StatusOK, "")
 	for _, body := range []string{
-		strings.Replace(pointBody, `"buildType":"ijperf.idea"`, `"buildType":""`, 1),
+		strings.Replace(pointBody, `"buildId":13`, `"buildId":0`, 1),
 		strings.Replace(pointBody, `"chartUrl":"http://localhost:5175/intellij/testsDev?project=petclinic"`, `"chartUrl":"javascript:x"`, 1),
 		strings.Replace(pointBody, `"db"`, `"unknown":1,"db"`, 1),
 	} {
 		assert.Equal(t, http.StatusBadRequest, observe(t, producer, body).Code, body)
 	}
+	assert.Empty(t, *stored)
+}
+
+func TestObserveAnUnknownRun(t *testing.T) {
+	t.Parallel()
+	producer, stored := producerFor(t, http.StatusOK, "")
+	response := observeWith(t, producer, lookup(map[uint64]contract.PointRun{}, nil), pointBody)
+	assert.Equal(t, http.StatusNotFound, response.Code)
 	assert.Empty(t, *stored)
 }
 

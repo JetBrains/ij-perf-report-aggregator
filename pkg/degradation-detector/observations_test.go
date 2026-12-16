@@ -52,7 +52,7 @@ func TestObservationOfAStep(t *testing.T) {
 	assert.Equal(t, "EXACT", o.Boundary)
 	assert.Equal(t, incidents.Series{
 		Instance: "ijperf-test", DB: "perfintDev", Table: "idea", Project: "petclinic", Metric: "openProject", Branch: "master",
-		Machine: "intellij-linux-performance-aws-%", Mode: "default", BuildType: "bt", Unit: "ms", Better: "LOWER", Statistic: "median",
+		Machine: "Linux EC2 C6id.8xlarge (32 vCPU Xeon, 64 GB)", Mode: "default", BuildType: "bt", Unit: "ms", Better: "LOWER", Statistic: "median",
 	}, o.Point.Series)
 	assert.Equal(t, "13", o.Point.Run.BuildID)
 	assert.Equal(t, "2025-12-08T05:46:40Z", o.Point.Run.ObservedAt)

@@ -167,3 +167,27 @@ func (p Producer) Put(ctx context.Context, o Observation) (Receipt, error) {
 	}
 	return receipt, nil
 }
+
+// PointQuery names the runs of a chart point: its series on one machine, and the builds to read.
+type PointQuery struct {
+	DB       string
+	Table    string
+	Project  string
+	Metric   string
+	Branch   string
+	Machine  string
+	Mode     string
+	BuildIDs []uint64
+}
+
+// PointRun is a run of a chart point as IJ Perf stored it.
+type PointRun struct {
+	BuildID     uint64
+	BuildNumber string
+	BuildType   string
+	ObservedAt  time.Time
+	Value       float64
+}
+
+// RunLookup reads the runs of a point from IJ Perf's measurements, by build id.
+type RunLookup func(ctx context.Context, q PointQuery) (map[uint64]PointRun, error)

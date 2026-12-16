@@ -71,7 +71,7 @@ func observationOf(d DegradationWithSettings, producer incidents.Producer) (inci
 	}
 	series := incidents.Series{
 		Instance: producer.Instance, DB: s.Db, Table: s.Table, Project: s.Project, Metric: s.Metric, Branch: s.Branch,
-		Machine: s.Machine, Mode: mode, BuildType: run.buildType, Unit: "ms", Better: better(s), Statistic: "median",
+		Machine: laneOf(s.Machine), Mode: mode, BuildType: run.buildType, Unit: "ms", Better: better(s), Statistic: "median",
 	}
 	kind := "IMPROVEMENT"
 	if d.Details.IsDegradation {
@@ -105,6 +105,15 @@ func observationOf(d DegradationWithSettings, producer incidents.Producer) (inci
 		o.Before = &incidents.Estimate{Value: d.Details.medianValues.previousValue, N: run.before}
 	}
 	return o, true
+}
+
+// laneOf is the hardware group of a machine pattern, the name a chart point and getMeasurements use for the lane, or
+// the pattern itself when it has no group.
+func laneOf(pattern string) string {
+	if group := getMachineGroup(pattern); group != "" {
+		return group
+	}
+	return pattern
 }
 
 // better is the direction of improvement: the analyses report a higher value as a degradation, except a threshold

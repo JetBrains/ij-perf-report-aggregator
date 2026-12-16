@@ -16,6 +16,7 @@ import (
 	detector "github.com/JetBrains/ij-perf-report-aggregator/pkg/degradation-detector"
 	"github.com/JetBrains/ij-perf-report-aggregator/pkg/degradation-detector/alerts"
 	"github.com/JetBrains/ij-perf-report-aggregator/pkg/degradation-detector/setting"
+	"github.com/JetBrains/ij-perf-report-aggregator/pkg/incidents"
 )
 
 func main() {
@@ -38,12 +39,13 @@ func main() {
 		insertionResults := detector.PostDegradations(client, backendUrl, degradations)
 		filteredResults := detector.FilterErrors(insertionResults)
 		var observations sync.WaitGroup
-		if config, ok := detector.ObservationConfigFromEnv(); ok {
+		if producer, ok := incidents.ProducerFromEnv(); ok {
+			producer.Client = client
 			forMerge := make(chan detector.DegradationWithSettings, 100)
 			forObservations := make(chan detector.DegradationWithSettings, 100)
 			util.Broadcast(filteredResults, forMerge, forObservations)
 			filteredResults = forMerge
-			observations.Go(func() { detector.PublishObservations(forObservations, client, config) })
+			observations.Go(func() { detector.PublishObservations(forObservations, producer) })
 		}
 		mergedResults := detector.MergeDegradations(filteredResults)
 		forSlack := make(chan detector.DegradationWithSettings, 100)

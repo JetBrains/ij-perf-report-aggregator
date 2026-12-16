@@ -17,6 +17,7 @@ import (
 
 	"github.com/ClickHouse/ch-go"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+	contract "github.com/JetBrains/ij-perf-report-aggregator/pkg/incidents"
 	"github.com/JetBrains/ij-perf-report-aggregator/pkg/server/auth"
 	"github.com/JetBrains/ij-perf-report-aggregator/pkg/server/incidents"
 	"github.com/JetBrains/ij-perf-report-aggregator/pkg/server/mcp"
@@ -370,7 +371,7 @@ func registerIncidents(router chi.Router, authenticator *auth.Authenticator) err
 	if !enabled {
 		return nil
 	}
-	handler := incidents.Handler(config, func(r *http.Request) (string, error) {
+	identify := func(r *http.Request) (string, error) {
 		identity, err := authenticator.Authenticate(r)
 		if err != nil {
 			return "", err
@@ -379,8 +380,12 @@ func registerIncidents(router chi.Router, authenticator *auth.Authenticator) err
 			return "", errors.New("an application cannot act on incidents for a person")
 		}
 		return identity.Name, nil
-	})
+	}
+	handler := incidents.Handler(config, identify)
 	router.Handle(incidents.Path, handler)
 	router.Handle(incidents.Path+"/*", handler)
+	if producer, ok := contract.ProducerFromEnv(); ok {
+		router.Handle(incidents.ObservePath, incidents.ObserveHandler(config, producer, identify))
+	}
 	return nil
 }

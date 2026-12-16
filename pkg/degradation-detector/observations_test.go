@@ -9,11 +9,12 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/JetBrains/ij-perf-report-aggregator/pkg/incidents"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-var testObservationConfig = ObservationConfig{URL: "http://detective", Token: "producer", Instance: "ijperf-test", CI: "teamcity"}
+var testProducer = incidents.Producer{URL: "http://detective", Token: "producer", Instance: "ijperf-test", CI: "teamcity"}
 
 func observedDegradation(db string) DegradationWithSettings {
 	data := queryResult{
@@ -45,11 +46,11 @@ func TestLocateRun(t *testing.T) {
 
 func TestObservationOfAStep(t *testing.T) {
 	t.Parallel()
-	o, ok := observationOf(observedDegradation("perfintDev"), testObservationConfig)
+	o, ok := observationOf(observedDegradation("perfintDev"), testProducer)
 	require.True(t, ok)
 	assert.Equal(t, "REGRESSION", o.Kind)
 	assert.Equal(t, "EXACT", o.Boundary)
-	assert.Equal(t, observationSeries{
+	assert.Equal(t, incidents.Series{
 		Instance: "ijperf-test", DB: "perfintDev", Table: "idea", Project: "petclinic", Metric: "openProject", Branch: "master",
 		Machine: "intellij-linux-performance-aws-%", Mode: "default", BuildType: "bt", Unit: "ms", Better: "LOWER", Statistic: "median",
 	}, o.Point.Series)
@@ -57,18 +58,18 @@ func TestObservationOfAStep(t *testing.T) {
 	assert.Equal(t, "2025-12-08T05:46:40Z", o.Point.Run.ObservedAt)
 	assert.Empty(t, o.Point.Run.BuildNumber)
 	assert.Equal(t, "12", o.PreviousRun.BuildID)
-	assert.Equal(t, observationEstimate{Value: 100, N: 2}, *o.Before)
-	assert.Equal(t, observationEstimate{Value: 130, N: 1}, o.After)
+	assert.Equal(t, incidents.Estimate{Value: 100, N: 2}, *o.Before)
+	assert.Equal(t, incidents.Estimate{Value: 130, N: 1}, o.After)
 	assert.Equal(t, "change-point", o.Method)
 	assert.True(t, strings.HasPrefix(o.ChartURL, "https://ij-perf.labs.jb.gg/"), o.ChartURL)
 
-	again, _ := observationOf(observedDegradation("perfintDev"), testObservationConfig)
+	again, _ := observationOf(observedDegradation("perfintDev"), testProducer)
 	assert.Equal(t, o.ObservationID, again.ObservationID, "the id names the series and the run")
 }
 
 func TestObservationOfPerfintNamesTheBuildNumber(t *testing.T) {
 	t.Parallel()
-	o, ok := observationOf(observedDegradation("perfint"), testObservationConfig)
+	o, ok := observationOf(observedDegradation("perfint"), testProducer)
 	require.True(t, ok)
 	assert.Equal(t, "13", o.Point.Run.BuildID)
 	assert.Equal(t, "b3", o.Point.Run.BuildNumber)
@@ -79,7 +80,7 @@ func TestObservationOfTheFirstRunHasNoBoundary(t *testing.T) {
 	t.Parallel()
 	d := observedDegradation("perfintDev")
 	d.Details.run.previous, d.Details.run.before = nil, 0
-	o, ok := observationOf(d, testObservationConfig)
+	o, ok := observationOf(d, testProducer)
 	require.True(t, ok)
 	assert.Equal(t, "UNKNOWN", o.Boundary)
 	assert.Nil(t, o.Before)
@@ -90,7 +91,7 @@ func TestObservationOfAnUnknownRun(t *testing.T) {
 	t.Parallel()
 	d := observedDegradation("perfintDev")
 	d.Details.run = nil
-	_, ok := observationOf(d, testObservationConfig)
+	_, ok := observationOf(d, testProducer)
 	assert.False(t, ok)
 }
 
@@ -98,12 +99,12 @@ func TestPublishObservations(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
 	var paths []string
-	var bodies []Observation
+	var bodies []incidents.Observation
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, http.MethodPut, r.Method)
 		assert.Equal(t, "Bearer producer", r.Header.Get("Authorization"))
 		data, _ := io.ReadAll(r.Body)
-		var o Observation
+		var o incidents.Observation
 		assert.NoError(t, json.Unmarshal(data, &o))
 		mu.Lock()
 		paths, bodies = append(paths, r.URL.Path), append(bodies, o)
@@ -112,28 +113,16 @@ func TestPublishObservations(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	config := testObservationConfig
-	config.URL = server.URL
+	producer := testProducer
+	producer.URL, producer.Client = server.URL, server.Client()
 	ch := make(chan DegradationWithSettings, 2)
 	ch <- observedDegradation("perfintDev")
 	unknown := observedDegradation("perfintDev")
 	unknown.Details.run = nil
 	ch <- unknown
 	close(ch)
-	PublishObservations(ch, server.Client(), config)
+	PublishObservations(ch, producer)
 
 	require.Len(t, bodies, 1)
 	assert.Equal(t, "/api/v1/sources/ijperf/observations/"+bodies[0].ObservationID, paths[0])
-}
-
-func TestObservationConfigFromEnv(t *testing.T) {
-	t.Setenv("DETECTIVE_INCIDENTS_URL", "https://detective.example/")
-	t.Setenv("DETECTIVE_INCIDENTS_PRODUCER_TOKEN", "")
-	_, ok := ObservationConfigFromEnv()
-	assert.False(t, ok)
-
-	t.Setenv("DETECTIVE_INCIDENTS_PRODUCER_TOKEN", "token")
-	config, ok := ObservationConfigFromEnv()
-	assert.True(t, ok)
-	assert.Equal(t, ObservationConfig{URL: "https://detective.example", Token: "token", Instance: "ijperf", CI: "teamcity"}, config)
 }

@@ -108,25 +108,42 @@ func Handler(config Config, identify Identify) http.Handler {
 			writeError(w, http.StatusMethodNotAllowed, "invalid", "use GET, POST or PATCH")
 			return
 		}
-		person, err := identify(r)
-		if err != nil || person == "" {
-			if config.LocalUser == "" {
-				writeError(w, http.StatusUnauthorized, "unauthenticated", errNoPerson.Error())
-				return
-			}
-			person = config.LocalUser
-		}
-		body, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
-		if err != nil {
-			writeError(w, http.StatusBadRequest, "invalid", "cannot read the body")
+		person, ok := personOf(w, r, config, identify)
+		if !ok {
 			return
 		}
-		if len(body) > maxBody {
-			writeError(w, http.StatusRequestEntityTooLarge, "invalid", "body too large")
+		body, ok := readBody(w, r)
+		if !ok {
 			return
 		}
 		forward(w, r, config, person, body)
 	})
+}
+
+// personOf is the person of r, or LocalUser; otherwise it answers 401.
+func personOf(w http.ResponseWriter, r *http.Request, config Config, identify Identify) (string, bool) {
+	person, err := identify(r)
+	if err == nil && person != "" {
+		return person, true
+	}
+	if config.LocalUser != "" {
+		return config.LocalUser, true
+	}
+	writeError(w, http.StatusUnauthorized, "unauthenticated", errNoPerson.Error())
+	return "", false
+}
+
+func readBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid", "cannot read the body")
+		return nil, false
+	}
+	if len(body) > maxBody {
+		writeError(w, http.StatusRequestEntityTooLarge, "invalid", "body too large")
+		return nil, false
+	}
+	return body, true
 }
 
 func forward(w http.ResponseWriter, r *http.Request, config Config, person string, body []byte) {

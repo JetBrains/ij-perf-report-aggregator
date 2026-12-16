@@ -6,7 +6,7 @@ export type Health = "FAILING" | "INTERMITTENT" | "QUIET" | "RECOVERED" | "GONE"
 export type Severity = "UNRATED" | "S1" | "S2" | "S3" | "S4"
 export type Resolution = "FIXED" | "RECOVERED" | "OBSOLETE" | "NOT_A_DEFECT" | "DUPLICATE" | "ACCEPTED_RISK"
 type LinkRole = "PRIMARY" | "AFFECTED" | "SUPPORTING" | "CONTROL"
-export type Queue = "MINE" | "TEAM" | "UNASSIGNED" | "ATTENTION" | "VERIFYING" | "RESOLVED"
+export type Queue = "OPEN" | "MINE" | "TEAM" | "UNASSIGNED" | "ATTENTION" | "VERIFYING" | "RESOLVED"
 
 export interface Series {
   instance: string
@@ -408,6 +408,7 @@ export const HEALTH_LABELS: Record<Health, string> = {
 }
 
 export const QUEUE_LABELS: Record<Queue, string> = {
+  OPEN: "All open",
   MINE: "Mine",
   TEAM: "My team",
   UNASSIGNED: "Unassigned",

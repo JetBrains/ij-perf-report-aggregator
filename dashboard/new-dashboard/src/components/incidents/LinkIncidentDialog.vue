@@ -210,7 +210,7 @@ onMounted(async () => {
     title.value = `${o.point.series.metric} of ${o.point.series.project}${delta ? ` changed ${delta}` : ""}`
     const receipt = await client.observe(point)
     signal.value = { type: "PERF_POINT", signalId: receipt.signalId }
-    const [found, open] = await Promise.all([client.candidates(signal.value), client.list()])
+    const [found, open] = await Promise.all([client.candidates(signal.value), client.list({ queue: "OPEN" })])
     candidates.value = found.items
     openIncidents.value = open.items.filter((incident) => incident.status !== "RESOLVED").map((incident) => ({ key: incident.key, label: `${incident.key} · ${incident.title}` }))
   } catch (e) {

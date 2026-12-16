@@ -121,9 +121,8 @@ const router = useRouter()
 const route = useRoute()
 const client = new IncidentsClient()
 
-type QueueChoice = Queue | "ALL"
-const queueOptions = [{ label: "All open", value: "ALL" }, ...Object.entries(QUEUE_LABELS).map(([value, label]) => ({ value, label }))]
-const queue = ref<QueueChoice>((route.query["queue"] as QueueChoice | undefined) ?? "ALL")
+const queueOptions = Object.entries(QUEUE_LABELS).map(([value, label]) => ({ value, label }))
+const queue = ref<Queue>((route.query["queue"] as Queue | undefined) ?? "OPEN")
 const q = ref((route.query["q"] as string | undefined) ?? "")
 const items = ref<Summary[]>([])
 const nextCursor = ref<string | undefined>()
@@ -134,7 +133,7 @@ async function load(cursor?: string) {
   loading.value = true
   error.value = null
   try {
-    const page = await client.list({ queue: queue.value === "ALL" ? undefined : queue.value, q: q.value.trim() || undefined, cursor })
+    const page = await client.list({ queue: queue.value, q: q.value.trim() || undefined, cursor })
     items.value = cursor ? [...items.value, ...page.items] : page.items
     nextCursor.value = page.nextCursor
   } catch (e) {
@@ -147,7 +146,7 @@ async function load(cursor?: string) {
 watch(
   queue,
   (value) => {
-    void router.replace({ query: { ...route.query, queue: value === "ALL" ? undefined : value } })
+    void router.replace({ query: { ...route.query, queue: value === "OPEN" ? undefined : value } })
     void load()
   },
   { immediate: true }

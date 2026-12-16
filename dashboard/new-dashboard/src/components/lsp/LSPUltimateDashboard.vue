@@ -25,7 +25,8 @@ import DashboardPage from "../common/DashboardPage.vue"
 import GroupProjectsChart from "../charts/GroupProjectsChart.vue"
 import { ChartDefinition, combineCharts } from "../charts/DashboardCharts"
 
-const TEST_CLASS = "com.jetbrains.ls.performanceTest.ultimate.LanguageServerUltimatePerformanceTest"
+const TEST_PACKAGE = "com.jetbrains.ls.performanceTest.ultimate"
+const TEST_CLASS = `${TEST_PACKAGE}.LanguageServerUltimatePerformanceTest`
 
 const chartsDeclaration: ChartDefinition[] = [
   {
@@ -55,29 +56,26 @@ const chartsDeclaration: ChartDefinition[] = [
     labels: ["find usages"],
     measures: [["findUsages.mean.ms", "findUsages.max.ms"]],
     descriptions: ["the mean and the slowest of the measured passes; the slowest is usually the first and cold one"],
-    projects: [`${TEST_CLASS}.findUsages`],
-    aliases: ["EelApi in the monorepo"],
+    projects: [`${TEST_CLASS}.findUsages`, `${TEST_PACKAGE}.LanguageServerUltimateFindUsagesPerformanceTest.findUsages`],
+    aliases: ["EelApi in the monorepo", "EelApi in the monorepo (old class name)"],
   },
   {
-    labels: ["completion: Java identifier"],
-    measures: [["completion.java.identifier.cold.ms", "completion.java.identifier.warm.ms"]],
-    descriptions: ["cold is the first request after typing, warm is the mean of the later requests at the same place"],
+    labels: ["completion: Java"],
+    measures: [
+      [
+        "completion.java.identifier.cold.ms",
+        "completion.java.identifier.warm.ms",
+        "completion.java.call.cold.ms",
+        "completion.java.call.warm.ms",
+        "completion.java.template.cold.ms",
+        "completion.java.template.warm.ms",
+      ],
+    ],
+    descriptions: [
+      'identifier: Run, then timeE; call: new HashMap<>(). and remo; template: "1". and var. Cold is the first request after typing, warm is the mean of the later requests at the same place',
+    ],
     projects: [`${TEST_CLASS}.completion`],
-    aliases: ["Run, then timeE, in EditorImpl.java"],
-  },
-  {
-    labels: ["completion: Java call"],
-    measures: [["completion.java.call.cold.ms", "completion.java.call.warm.ms"]],
-    descriptions: ["cold is the first request after typing, warm is the mean of the later requests at the same place"],
-    projects: [`${TEST_CLASS}.completion`],
-    aliases: ["new HashMap<>(). and remo in EditorImpl.java"],
-  },
-  {
-    labels: ["completion: Java postfix template"],
-    measures: [["completion.java.template.cold.ms", "completion.java.template.warm.ms"]],
-    descriptions: ["cold is the first request after typing, warm is the mean of the later requests at the same place"],
-    projects: [`${TEST_CLASS}.completion`],
-    aliases: ['"1". and var in EditorImpl.java'],
+    aliases: ["EditorImpl.java"],
   },
   {
     labels: ["completion: Kotlin member"],

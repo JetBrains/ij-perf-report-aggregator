@@ -110,6 +110,8 @@ func GenerateAirSettings() []detector.PerformanceSettings {
 	settings := make([]detector.PerformanceSettings, 0, 45)
 	for test, metrics := range metrics {
 		for _, m := range metrics {
+			// The Air Automation of the hook posts one report of each nightly build to the channel, so the detector posts
+			// no message of its own there.
 			settings = append(settings, detector.PerformanceSettings{
 				Db:               "perfintDev",
 				Table:            "air",
@@ -120,6 +122,7 @@ func GenerateAirSettings() []detector.PerformanceSettings {
 				Channel:          "ij-air-perf",
 				ProductLink:      "air",
 				AnalysisSettings: m.analysis,
+				HookOnly:         true,
 			})
 		}
 	}

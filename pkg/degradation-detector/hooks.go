@@ -219,9 +219,22 @@ func slackLinkURL(link string) string {
 }
 
 // SendDegradationsToHooks posts the degradations to every configured hook that matches their settings: one event for each
-// build of a hook, with every degradation of the build, see buildEvent. A delivery that fails after its retries is logged
-// and dropped: the accidents are stored already, so a later run does not send them again.
+// build of a hook, with every degradation of the build, see buildEvent. A delivery that fails after its retries is logged:
+// the accidents are stored already, so a later run does not send them again.
+//
+// The hook is the only delivery of the degradations of HookOnly settings. So such a degradation goes to the Slack channel
+// of its settings when no configured hook matches it or when its event fails, see fallBackToSlack.
 func SendDegradationsToHooks(degradations <-chan DegradationWithSettings, client *http.Client, hooks []Hook) {
+	sendDegradationsToHooks(degradations, client, hooks, hookTimeout, fallBackToSlack)
+}
+
+func sendDegradationsToHooks(
+	degradations <-chan DegradationWithSettings,
+	client *http.Client,
+	hooks []Hook,
+	timeout time.Duration,
+	fallBack func(ctx context.Context, client *http.Client, settings PerformanceSettings, degradation Degradation),
+) {
 	type target struct {
 		hook  Hook
 		url   string
@@ -241,35 +254,64 @@ func SendDegradationsToHooks(degradations <-chan DegradationWithSettings, client
 		target int
 		build  string
 	}
+	type hookOnly struct {
+		settings    PerformanceSettings
+		degradation Degradation
+	}
 	byBuild := map[key][]HookEvent{}
+	hookOnlyByBuild := map[key][]hookOnly{}
+	var unmatched []hookOnly
 	var order []key
 	for result := range degradations {
 		settings, ok := result.Settings.(PerformanceSettings)
 		if !ok {
 			continue
 		}
+		matched := false
 		for i, t := range targets {
 			if !t.hook.matches(settings) {
 				continue
 			}
+			matched = true
 			k := key{i, result.Details.Build}
 			if _, known := byBuild[k]; !known {
 				order = append(order, k)
 			}
 			byBuild[k] = append(byBuild[k], newHookEvent(settings, result.Details))
+			if settings.HookOnly {
+				hookOnlyByBuild[k] = append(hookOnlyByBuild[k], hookOnly{settings, result.Details})
+			}
+		}
+		if settings.HookOnly && !matched {
+			unmatched = append(unmatched, hookOnly{settings, result.Details})
 		}
 	}
 
 	var group errgroup.Group
 	group.SetLimit(maxHookRequests)
+	for _, d := range unmatched {
+		group.Go(func() error {
+			slog.Warn("no configured hook gets a degradation of hook-only settings, it goes to Slack", "channel", d.settings.Channel, "metric", d.settings.Metric)
+			ctx, cancel := context.WithTimeout(context.Background(), timeout)
+			defer cancel()
+			fallBack(ctx, client, d.settings, d.degradation)
+			return nil
+		})
+	}
 	for _, k := range order {
 		t := targets[k.target]
 		event := buildEvent(t.hook.Name, byBuild[k])
 		group.Go(func() error {
-			ctx, cancel := context.WithTimeout(context.Background(), hookTimeout)
+			ctx, cancel := context.WithTimeout(context.Background(), timeout)
 			defer cancel()
 			if err := sendHookEvent(ctx, client, t.url, t.hook.authorization(t.token), event, hookRetryPause); err != nil {
 				slog.Error("hook did not accept the event", "hook", t.hook.Name, "event", event.EventID, "error", err)
+				// The attempts of a hook that hangs use up the deadline of ctx, so the fallback gets a deadline of its own.
+				fallBackCtx, cancelFallBack := context.WithTimeout(context.Background(), timeout)
+				defer cancelFallBack()
+				for _, d := range hookOnlyByBuild[k] {
+					fallBack(fallBackCtx, client, d.settings, d.degradation)
+				}
 				return nil
 			}
 			slog.Info("hook event was sent", "hook", t.hook.Name, "event", event.EventID, "degradations", len(event.Degradations))
@@ -277,6 +319,16 @@ func SendDegradationsToHooks(degradations <-chan DegradationWithSettings, client
 		})
 	}
 	_ = group.Wait()
+}
+
+// fallBackToSlack posts the detector message of a degradation of HookOnly settings to the channel of the settings, as for
+// settings without HookOnly. A failure of the post goes to the Slack failures, see SlackFailures.
+func fallBackToSlack(ctx context.Context, client *http.Client, settings PerformanceSettings, degradation Degradation) {
+	message := settings.CreateSlackMessage(degradation)
+	message.Channel = settings.Channel
+	if err := SendSlackMessage(ctx, client, message); err != nil {
+		slog.Error("error while sending the slack message of an undelivered hook event", "error", err, "message", message)
+	}
 }
 
 // sendHookEvent retries a network error and a 5xx or 429 answer after retryPause times the attempt, and fails at once

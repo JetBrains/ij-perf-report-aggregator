@@ -72,6 +72,8 @@ const groups = [
     projects: [
       "eslint-plugin-jest/completion/types",
       "axios/completion/functions",
+      "threejs/completion/Mesh.js",
+      "prettier/completion/arrow-function.js",
       "toh-pt6/completion/attribute",
       "toh-pt6/completion/component",
       "react-todo-js/completion/attribute",
@@ -101,6 +103,8 @@ const groups = [
       "eslint-plugin-jest/localInspection/misc.ts",
       "allure-js/localInspection/JasmineAllureReporter.ts",
       "axios/localInspection/utils.js",
+      "threejs/localInspection/Mesh.js",
+      "prettier/localInspection/assignment.js",
       "toh-pt6/localInspection/hero.service.ts",
       "toh-pt6/localInspection/heroes.component.html",
       "react-todo-js/localInspection/App.js",
@@ -137,6 +141,8 @@ const groups = [
     projects: [
       "eslint-plugin-jest/typing/eslintPluginJest",
       "axios/typing/axios",
+      "threejs/typing/Mesh.js",
+      "prettier/typing/assignment.js",
       "toh-pt6/typing/toh-pt6",
       "react-todo-js/typing/react-todo",
       "vue3-realworld-example-app/typing/Profile",
@@ -152,6 +158,8 @@ const groups = [
       "pancake-frontend/completion/attribute",
       "eslint-plugin-jest/completion/types",
       "axios/completion/functions",
+      "threejs/completion/Mesh.js",
+      "prettier/completion/arrow-function.js",
       "backstage/completion/completion",
     ],
   },
@@ -161,6 +169,8 @@ const groups = [
     projects: [
       "material-ui-react-admin/PostEdit.tsxHighlighting",
       "WEB_5976/Card.jsHighlighting",
+      "threejs/Mesh.jsHighlighting",
+      "prettier/assignment.jsHighlighting",
       "kibana/alerts_grouping.tsxHighlighting",
       "kibana/project_navigation.tsHighlighting",
       "fp-ts/Foldable.tsHighlighting",
@@ -173,6 +183,8 @@ const groups = [
     projects: [
       "material-ui-react-admin/PostEdit.tsxHighlighting",
       "WEB_5976/Card.jsHighlighting",
+      "threejs/Mesh.jsHighlighting",
+      "prettier/assignment.jsHighlighting",
       "kibana/alerts_grouping.tsxHighlighting",
       "kibana/project_navigation.tsHighlighting",
       "fp-ts/Foldable.tsHighlighting",

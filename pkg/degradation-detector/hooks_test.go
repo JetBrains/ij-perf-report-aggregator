@@ -88,6 +88,15 @@ func TestHookMatchesTheChannelOfTheTeam(t *testing.T) {
 	assert.False(t, hook.matches(other), "another team")
 }
 
+func TestHookOnlySettingsPostNoSlackMessageAndKeepTheirHook(t *testing.T) {
+	t.Parallel()
+	settings := hookTestSettings("air/long-session/XL")
+	settings.HookOnly = true
+	assert.Empty(t, settings.SlackChannel(), "no channel for the missing data and the merge of the Slack messages")
+	assert.Empty(t, settings.CreateSlackMessage(hookTestDegradation()).Channel, "SendDegradationsToSlack skips a message with no channel")
+	assert.True(t, hookTestHook("X").matches(settings), "the hook of the channel still gets the degradation")
+}
+
 func TestHookFiltersNarrowTheChannel(t *testing.T) {
 	t.Parallel()
 	hook := hookTestHook("X")

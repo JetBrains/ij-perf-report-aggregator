@@ -34,9 +34,16 @@ type SlackSettings struct {
 	// Mention is an optional Slack mention prepended to PerformanceSettings messages for this channel.
 	// Use the raw Slack syntax, e.g. "<@U01ABC2DEF>" for a user or "<!subteam^S01ABC2DEF>" for a user group.
 	Mention string
+	// HookOnly leaves the degradations and the missing data of these settings out of Slack. The hook of Channel still
+	// gets the degradations, see Hook. A team whose hook posts its own report to the channel sets it.
+	HookOnly bool
 }
 
+// SlackChannel is the channel of the Slack messages, or empty when the settings post no Slack message, see HookOnly.
 func (s SlackSettings) SlackChannel() string {
+	if s.HookOnly {
+		return ""
+	}
 	return s.Channel
 }
 
@@ -79,7 +86,7 @@ func (s PerformanceSettings) CreateSlackMessage(d Degradation) SlackMessage {
 			"%s", icon(d.medianValues), tests, s.Metric, mode, d.Build, s.Branch, date, reason, link, eventLink(s.Projects(), d.Build, d.timestamp))
 	return SlackMessage{
 		Text:    text,
-		Channel: s.Channel,
+		Channel: s.SlackChannel(),
 	}
 }
 

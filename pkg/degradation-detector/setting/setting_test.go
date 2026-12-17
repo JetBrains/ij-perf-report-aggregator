@@ -13,6 +13,7 @@ func TestAirSetting(t *testing.T) {
 	for _, s := range GenerateAirSettings() {
 		analysis := s.AnalysisSettings
 		assert.Equal(t, detector.DegradationEvent, analysis.ReportType, s.Metric)
+		assert.True(t, s.HookOnly, "%s goes to the Air Automation through the hook, not to Slack", s.Metric)
 		if analysis.AnalysisKind == detector.ThresholdAnalysis {
 			assert.Equal(t, airOverWindow, analysis.ThresholdWindow, "%s compares the median of a few nights", s.Metric)
 			assert.True(t, analysis.ThresholdOnCrossing, "%s reports the crossing only", s.Metric)

@@ -223,6 +223,65 @@ func TestSendDegradationsToHooksWithoutHooksDrainsTheChannel(t *testing.T) {
 	assert.False(t, open)
 }
 
+type fallBackStub struct {
+	mu      sync.Mutex
+	metrics []string
+}
+
+func (f *fallBackStub) fallBack(_ context.Context, _ *http.Client, settings PerformanceSettings, _ Degradation) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.metrics = append(f.metrics, settings.Metric)
+}
+
+func hookOnlyTestDegradations(metrics ...string) chan DegradationWithSettings {
+	degradations := make(chan DegradationWithSettings, len(metrics)+1)
+	for _, metric := range metrics {
+		settings := hookTestSettings("air/long-session/XL")
+		settings.Metric = metric
+		settings.HookOnly = true
+		degradations <- DegradationWithSettings{Details: hookTestDegradation(), Settings: settings}
+	}
+	plain := hookTestSettings("air/long-session/XL")
+	plain.Metric = "plain"
+	degradations <- DegradationWithSettings{Details: hookTestDegradation(), Settings: plain}
+	close(degradations)
+	return degradations
+}
+
+func TestAHookOnlyDegradationGoesToSlackWhenItsHookFails(t *testing.T) {
+	server, stub := newHookStub(t, 1, http.StatusUnauthorized)
+	t.Setenv("TEST_FAILING_HOOK_URL", server.URL)
+	t.Setenv("TEST_FAILING_HOOK_URL_TOKEN", "secret")
+	var fallBack fallBackStub
+
+	sendDegradationsToHooks(hookOnlyTestDegradations("a", "b"), server.Client(), []Hook{hookTestHook("TEST_FAILING_HOOK_URL")}, fallBack.fallBack)
+
+	assert.Equal(t, 1, stub.count(), "a 401 is not retried")
+	assert.ElementsMatch(t, []string{"a", "b"}, fallBack.metrics, "the settings without HookOnly have their own Slack message")
+}
+
+func TestAHookOnlyDegradationGoesToSlackWithoutAConfiguredHook(t *testing.T) {
+	t.Parallel()
+	var fallBack fallBackStub
+
+	sendDegradationsToHooks(hookOnlyTestDegradations("a"), http.DefaultClient, []Hook{hookTestHook("TEST_HOOK_NEVER_SET")}, fallBack.fallBack)
+
+	assert.Equal(t, []string{"a"}, fallBack.metrics)
+}
+
+func TestADeliveredHookOnlyDegradationPostsNoSlackMessage(t *testing.T) {
+	server, stub := newHookStub(t, 0, 0)
+	t.Setenv("TEST_OK_HOOK_URL", server.URL)
+	t.Setenv("TEST_OK_HOOK_URL_TOKEN", "secret")
+	var fallBack fallBackStub
+
+	sendDegradationsToHooks(hookOnlyTestDegradations("a"), server.Client(), []Hook{hookTestHook("TEST_OK_HOOK_URL")}, fallBack.fallBack)
+
+	assert.Equal(t, 1, stub.count())
+	assert.Empty(t, fallBack.metrics)
+}
+
 // A nightly series with a step of 50 % goes through detection and merging, as in the analyzer, and reaches the hook.
 // The same series without the step sends nothing.
 func TestADegradationOfANightlySeriesReachesTheHook(t *testing.T) {

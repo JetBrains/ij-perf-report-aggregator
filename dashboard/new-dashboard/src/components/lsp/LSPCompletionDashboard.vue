@@ -26,7 +26,13 @@ import DashboardPage from "../common/DashboardPage.vue"
 import GroupProjectsChart from "../charts/GroupProjectsChart.vue"
 import { ChartDefinition, combineCharts } from "../charts/DashboardCharts"
 
-const PROJECT = "com.jetbrains.ls.performanceTest.ultimate.LanguageServerUltimateCompletionStepsPerformanceTest.completion"
+const TEST_PACKAGE = "com.jetbrains.ls.performanceTest.ultimate"
+// The test moved into LanguageServerUltimatePerformanceTest. The old project keeps the first runs, which did not index the library sources.
+const PROJECTS = [
+  `${TEST_PACKAGE}.LanguageServerUltimatePerformanceTest.completionSteps`,
+  `${TEST_PACKAGE}.LanguageServerUltimateCompletionStepsPerformanceTest.completion`,
+]
+const ALIASES = ["the monorepo", "the monorepo (old class, no library sources)"]
 
 interface Scenario {
   name: string
@@ -43,7 +49,7 @@ function classSteps(firstLetters: string, rest: string): string[] {
   return [...stepsOf(firstLetters), firstLetters + rest]
 }
 
-// The scenarios of LanguageServerUltimateCompletionStepsPerformanceTest. A step metric is `<scenario>#<typed>`.
+// The scenarios of LanguageServerUltimatePerformanceTest.completionSteps. A step metric is `<scenario>#<typed>`.
 const SCENARIOS: Scenario[] = [
   { name: "javaDot", description: "this. then g, e in a method body of EditorImpl.java", steps: stepsOf(".ge"), accept: false },
   { name: "javaIdent", description: "s, e, t in a method body of EditorImpl.java", steps: stepsOf("set"), accept: false },
@@ -77,13 +83,15 @@ const chartsDeclaration: ChartDefinition[] = [
     labels: [`${scenario.name}: ${scenario.description}`],
     measures: [[...scenario.steps.map((step) => `${scenario.name}#${step}`), ...(scenario.accept ? [`${scenario.name}#accept`] : [])]],
     descriptions: [STEP_DESCRIPTION],
-    projects: [PROJECT],
+    projects: PROJECTS,
+    aliases: ALIASES,
   })),
   ...["java", "kotlin"].map((language) => ({
     labels: [`client requests per scenario, ${language}`],
     measures: [SCENARIOS.filter((scenario) => scenario.name.startsWith(language)).map((scenario) => `${scenario.name}#requests`)],
     descriptions: ["the completion requests that a client sends for the steps of a scenario: a client asks again only after an incomplete list"],
-    projects: [PROJECT],
+    projects: PROJECTS,
+    aliases: ALIASES,
   })),
 ]
 

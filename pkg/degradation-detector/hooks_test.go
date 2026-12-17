@@ -224,14 +224,16 @@ func TestSendDegradationsToHooksWithoutHooksDrainsTheChannel(t *testing.T) {
 }
 
 type fallBackStub struct {
-	mu      sync.Mutex
-	metrics []string
+	mu            sync.Mutex
+	metrics       []string
+	contextErrors []error
 }
 
-func (f *fallBackStub) fallBack(_ context.Context, _ *http.Client, settings PerformanceSettings, _ Degradation) {
+func (f *fallBackStub) fallBack(ctx context.Context, _ *http.Client, settings PerformanceSettings, _ Degradation) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.metrics = append(f.metrics, settings.Metric)
+	f.contextErrors = append(f.contextErrors, ctx.Err())
 }
 
 func hookOnlyTestDegradations(metrics ...string) chan DegradationWithSettings {
@@ -255,17 +257,40 @@ func TestAHookOnlyDegradationGoesToSlackWhenItsHookFails(t *testing.T) {
 	t.Setenv("TEST_FAILING_HOOK_URL_TOKEN", "secret")
 	var fallBack fallBackStub
 
-	sendDegradationsToHooks(hookOnlyTestDegradations("a", "b"), server.Client(), []Hook{hookTestHook("TEST_FAILING_HOOK_URL")}, fallBack.fallBack)
+	sendDegradationsToHooks(hookOnlyTestDegradations("a", "b"), server.Client(), []Hook{hookTestHook("TEST_FAILING_HOOK_URL")}, hookTimeout, fallBack.fallBack)
 
 	assert.Equal(t, 1, stub.count(), "a 401 is not retried")
 	assert.ElementsMatch(t, []string{"a", "b"}, fallBack.metrics, "the settings without HookOnly have their own Slack message")
+	assert.Equal(t, []error{nil, nil}, fallBack.contextErrors, "the fallback gets a live context")
+}
+
+func TestTheFallbackOfAHangingHookGetsALiveContext(t *testing.T) {
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(func() {
+		close(release)
+		server.Close()
+	})
+	t.Setenv("TEST_HANGING_HOOK_URL", server.URL)
+	t.Setenv("TEST_HANGING_HOOK_URL_TOKEN", "secret")
+	var fallBack fallBackStub
+
+	sendDegradationsToHooks(hookOnlyTestDegradations("a"), server.Client(), []Hook{hookTestHook("TEST_HANGING_HOOK_URL")}, 100*time.Millisecond, fallBack.fallBack)
+
+	assert.Equal(t, []string{"a"}, fallBack.metrics)
+	assert.Equal(t, []error{nil}, fallBack.contextErrors, "the attempts used up the deadline of the hook, not of the fallback")
 }
 
 func TestAHookOnlyDegradationGoesToSlackWithoutAConfiguredHook(t *testing.T) {
 	t.Parallel()
 	var fallBack fallBackStub
 
-	sendDegradationsToHooks(hookOnlyTestDegradations("a"), http.DefaultClient, []Hook{hookTestHook("TEST_HOOK_NEVER_SET")}, fallBack.fallBack)
+	sendDegradationsToHooks(hookOnlyTestDegradations("a"), http.DefaultClient, []Hook{hookTestHook("TEST_HOOK_NEVER_SET")}, hookTimeout, fallBack.fallBack)
 
 	assert.Equal(t, []string{"a"}, fallBack.metrics)
 }
@@ -276,7 +301,7 @@ func TestADeliveredHookOnlyDegradationPostsNoSlackMessage(t *testing.T) {
 	t.Setenv("TEST_OK_HOOK_URL_TOKEN", "secret")
 	var fallBack fallBackStub
 
-	sendDegradationsToHooks(hookOnlyTestDegradations("a"), server.Client(), []Hook{hookTestHook("TEST_OK_HOOK_URL")}, fallBack.fallBack)
+	sendDegradationsToHooks(hookOnlyTestDegradations("a"), server.Client(), []Hook{hookTestHook("TEST_OK_HOOK_URL")}, hookTimeout, fallBack.fallBack)
 
 	assert.Equal(t, 1, stub.count())
 	assert.Empty(t, fallBack.metrics)

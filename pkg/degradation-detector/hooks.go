@@ -225,13 +225,14 @@ func slackLinkURL(link string) string {
 // The hook is the only delivery of the degradations of HookOnly settings. So such a degradation goes to the Slack channel
 // of its settings when no configured hook matches it or when its event fails, see fallBackToSlack.
 func SendDegradationsToHooks(degradations <-chan DegradationWithSettings, client *http.Client, hooks []Hook) {
-	sendDegradationsToHooks(degradations, client, hooks, fallBackToSlack)
+	sendDegradationsToHooks(degradations, client, hooks, hookTimeout, fallBackToSlack)
 }
 
 func sendDegradationsToHooks(
 	degradations <-chan DegradationWithSettings,
 	client *http.Client,
 	hooks []Hook,
+	timeout time.Duration,
 	fallBack func(ctx context.Context, client *http.Client, settings PerformanceSettings, degradation Degradation),
 ) {
 	type target struct {
@@ -291,7 +292,7 @@ func sendDegradationsToHooks(
 	for _, d := range unmatched {
 		group.Go(func() error {
 			slog.Warn("no configured hook gets a degradation of hook-only settings, it goes to Slack", "channel", d.settings.Channel, "metric", d.settings.Metric)
-			ctx, cancel := context.WithTimeout(context.Background(), hookTimeout)
+			ctx, cancel := context.WithTimeout(context.Background(), timeout)
 			defer cancel()
 			fallBack(ctx, client, d.settings, d.degradation)
 			return nil
@@ -301,12 +302,15 @@ func sendDegradationsToHooks(
 		t := targets[k.target]
 		event := buildEvent(t.hook.Name, byBuild[k])
 		group.Go(func() error {
-			ctx, cancel := context.WithTimeout(context.Background(), hookTimeout)
+			ctx, cancel := context.WithTimeout(context.Background(), timeout)
 			defer cancel()
 			if err := sendHookEvent(ctx, client, t.url, t.hook.authorization(t.token), event, hookRetryPause); err != nil {
 				slog.Error("hook did not accept the event", "hook", t.hook.Name, "event", event.EventID, "error", err)
+				// The attempts of a hook that hangs use up the deadline of ctx, so the fallback gets a deadline of its own.
+				fallBackCtx, cancelFallBack := context.WithTimeout(context.Background(), timeout)
+				defer cancelFallBack()
 				for _, d := range hookOnlyByBuild[k] {
-					fallBack(ctx, client, d.settings, d.degradation)
+					fallBack(fallBackCtx, client, d.settings, d.degradation)
 				}
 				return nil
 			}

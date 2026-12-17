@@ -28,10 +28,7 @@ import { ChartDefinition, combineCharts } from "../charts/DashboardCharts"
 
 const TEST_PACKAGE = "com.jetbrains.ls.performanceTest.ultimate"
 // The test moved into LanguageServerUltimatePerformanceTest. The old project keeps the first runs, which did not index the library sources.
-const PROJECTS = [
-  `${TEST_PACKAGE}.LanguageServerUltimatePerformanceTest.completionSteps`,
-  `${TEST_PACKAGE}.LanguageServerUltimateCompletionStepsPerformanceTest.completion`,
-]
+const PROJECTS = [`${TEST_PACKAGE}.LanguageServerUltimatePerformanceTest.completionSteps`, `${TEST_PACKAGE}.LanguageServerUltimateCompletionStepsPerformanceTest.completion`]
 const ALIASES = ["the monorepo", "the monorepo (old class, no library sources)"]
 
 interface Scenario {

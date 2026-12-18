@@ -188,7 +188,7 @@ export const metricsDescription: Map<string, string | MetricInfo> = new Map<stri
       "Indexing throughput of the slowest indexing run for a file type (kB/s). A small first run mostly measures warm-up, so the value changes with how the files split into runs.",
       "kilobytesPerSecond",
       undefined,
-      "higher",
+      "higher"
     ),
   ],
   [
@@ -197,7 +197,7 @@ export const metricsDescription: Map<string, string | MetricInfo> = new Map<stri
       "Indexing throughput of the slowest indexing run mapped to the base language (kB/s). A small first run mostly measures warm-up, so the value changes with how the files split into runs.",
       "kilobytesPerSecond",
       undefined,
-      "higher",
+      "higher"
     ),
   ],
   [

@@ -111,7 +111,7 @@ func Serve(dbUrl string, natsUrl string) error {
 	if authMiddleware := auth.Middleware(authenticator, isOpenPath); authMiddleware != nil {
 		router.Use(authMiddleware)
 	}
-	slog.Info("authentication", "mode", authConfig.Mode, "spaceApplications", len(authConfig.SpaceApplications),
+	slog.Info("authentication", "mode", authConfig.Mode, "spaceApplications", len(authConfig.SpaceApplications), "spaceUserApplications", len(authConfig.SpaceUserApplications),
 		"mcpSignIn", oauthServer != nil, "enforcedPaths", authConfig.EnforcedPaths)
 	if oauthServer != nil {
 		oauthServer.Register(router)

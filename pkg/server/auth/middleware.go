@@ -30,20 +30,21 @@ const (
 )
 
 // ConfigFromEnv reads AUTH_MODE, AUTH_SPACE_URL, AUTH_SPACE_APPLICATIONS (name=clientId, comma-separated),
-// AUTH_SPACE_SIGN_IN_CLIENT_ID, AUTH_SPACE_CLIENT_SECRET, AUTH_EMAIL_DOMAINS (comma-separated), AUTH_OAUTH_ISSUER,
+// AUTH_SPACE_SIGN_IN_CLIENT_ID, AUTH_SPACE_USER_APPLICATIONS (name=clientId, comma-separated), AUTH_SPACE_CLIENT_SECRET, AUTH_EMAIL_DOMAINS (comma-separated), AUTH_OAUTH_ISSUER,
 // AUTH_OAUTH_AUTHORIZE_ORIGIN, AUTH_OAUTH_LOCAL_USER and AUTH_ENFORCED_PATHS (comma-separated).
 func ConfigFromEnv() (Config, error) {
 	config := Config{
-		Mode:                 Mode(strings.ToLower(strings.TrimSpace(os.Getenv("AUTH_MODE")))),
-		SpaceURL:             envOr("AUTH_SPACE_URL", "https://jetbrains.team"),
-		SpaceApplications:    make(map[string]string),
-		SpaceSignInClientId:  strings.TrimSpace(os.Getenv("AUTH_SPACE_SIGN_IN_CLIENT_ID")),
-		SpaceClientSecret:    strings.TrimSpace(os.Getenv("AUTH_SPACE_CLIENT_SECRET")),
-		EmailDomains:         splitList(envOr("AUTH_EMAIL_DOMAINS", "jetbrains.com")),
-		OAuthIssuer:          strings.TrimSpace(os.Getenv("AUTH_OAUTH_ISSUER")),
-		OAuthAuthorizeOrigin: strings.TrimSpace(os.Getenv("AUTH_OAUTH_AUTHORIZE_ORIGIN")),
-		OAuthLocalUser:       strings.ToLower(strings.TrimSpace(os.Getenv("AUTH_OAUTH_LOCAL_USER"))),
-		EnforcedPaths:        splitList(os.Getenv("AUTH_ENFORCED_PATHS")),
+		Mode:                  Mode(strings.ToLower(strings.TrimSpace(os.Getenv("AUTH_MODE")))),
+		SpaceURL:              envOr("AUTH_SPACE_URL", "https://jetbrains.team"),
+		SpaceApplications:     make(map[string]string),
+		SpaceUserApplications: make(map[string]string),
+		SpaceSignInClientId:   strings.TrimSpace(os.Getenv("AUTH_SPACE_SIGN_IN_CLIENT_ID")),
+		SpaceClientSecret:     strings.TrimSpace(os.Getenv("AUTH_SPACE_CLIENT_SECRET")),
+		EmailDomains:          splitList(envOr("AUTH_EMAIL_DOMAINS", "jetbrains.com")),
+		OAuthIssuer:           strings.TrimSpace(os.Getenv("AUTH_OAUTH_ISSUER")),
+		OAuthAuthorizeOrigin:  strings.TrimSpace(os.Getenv("AUTH_OAUTH_AUTHORIZE_ORIGIN")),
+		OAuthLocalUser:        strings.ToLower(strings.TrimSpace(os.Getenv("AUTH_OAUTH_LOCAL_USER"))),
+		EnforcedPaths:         splitList(os.Getenv("AUTH_ENFORCED_PATHS")),
 	}
 	switch config.Mode {
 	case "":
@@ -53,15 +54,26 @@ func ConfigFromEnv() (Config, error) {
 		return config, fmt.Errorf("AUTH_MODE must be off, log or enforce, got %q", config.Mode)
 	}
 
-	for _, entry := range splitList(os.Getenv("AUTH_SPACE_APPLICATIONS")) {
+	if err := readApplications("AUTH_SPACE_APPLICATIONS", config.SpaceApplications); err != nil {
+		return config, err
+	}
+	if err := readApplications("AUTH_SPACE_USER_APPLICATIONS", config.SpaceUserApplications); err != nil {
+		return config, err
+	}
+	return config, nil
+}
+
+// readApplications adds the name=clientId entries of a comma-separated variable to byClientId.
+func readApplications(variable string, byClientId map[string]string) error {
+	for _, entry := range splitList(os.Getenv(variable)) {
 		name, clientId, ok := strings.Cut(entry, "=")
 		name, clientId = strings.TrimSpace(name), strings.TrimSpace(clientId)
 		if !ok || name == "" || clientId == "" {
-			return config, fmt.Errorf("AUTH_SPACE_APPLICATIONS entry %q is not name=clientId", entry)
+			return fmt.Errorf("%s entry %q is not name=clientId", variable, entry)
 		}
-		config.SpaceApplications[clientId] = name
+		byClientId[clientId] = name
 	}
-	return config, nil
+	return nil
 }
 
 func envOr(key string, fallback string) string {

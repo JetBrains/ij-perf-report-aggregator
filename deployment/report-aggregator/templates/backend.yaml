@@ -56,6 +56,12 @@ spec:
             {{- if .Values.auth.spaceSignIn.clientId }}
             - name: AUTH_SPACE_SIGN_IN_CLIENT_ID
               value: {{ .Values.auth.spaceSignIn.clientId | quote }}
+            {{- $spaceUserApplications := list }}
+            {{- range $name, $clientId := .Values.auth.spaceSignIn.otherApplications }}
+            {{- $spaceUserApplications = append $spaceUserApplications (printf "%s=%s" $name $clientId) }}
+            {{- end }}
+            - name: AUTH_SPACE_USER_APPLICATIONS
+              value: {{ join "," $spaceUserApplications | quote }}
             - name: AUTH_SPACE_CLIENT_SECRET
               valueFrom:
                 secretKeyRef:

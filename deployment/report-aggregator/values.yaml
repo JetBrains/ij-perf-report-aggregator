@@ -31,6 +31,9 @@ auth:
   spaceSignIn:
     clientId: ""
     secretName: ij-perf-space-auth
+    # Other Space applications whose sign-in is accepted too, <name for the log>: <client id>: a person who signed
+    # in to that application's tool sends the same Space token to IJ Perf. The profile is still read with clientId.
+    otherApplications: {}
 collector:
   teamcityUrl: "http://buildserver.labs.intellij.net"
   buildConfigurations: []

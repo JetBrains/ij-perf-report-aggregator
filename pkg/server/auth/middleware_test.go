@@ -20,6 +20,7 @@ const (
 	goodSpaceSecret = "accepted-by-space"
 
 	signInClientId = "99999999-8888-4777-8666-555555555555"
+	otherSignInId  = "77777777-6666-4555-8444-333333333333"
 	clientSecret   = "secret-of-the-sign-in-application"
 	accessToken    = "access-token-of-ij-perf"
 	profileId      = "2Zx5Ab0q1WcD"
@@ -115,6 +116,7 @@ func (p *providers) config(mode Mode) Config {
 func (p *providers) userConfig(mode Mode) Config {
 	config := p.config(mode)
 	config.SpaceSignInClientId = signInClientId
+	config.SpaceUserApplications = map[string]string{otherSignInId: "otherTool"}
 	config.SpaceClientSecret = clientSecret
 	return config
 }
@@ -314,6 +316,13 @@ func TestSpaceUserToken(t *testing.T) {
 			wantStatus:     http.StatusUnauthorized,
 			wantSpaceCalls: 1,
 		},
+		"token created through another accepted application": {
+			claims:           map[string]any{"aud": otherSignInId},
+			profile:          new(profileOf("jane.doe@jetbrains.com")),
+			wantStatus:       http.StatusOK,
+			wantSpaceCalls:   1,
+			wantProfileCalls: 1,
+		},
 		"token created through another application": {
 			claims:     map[string]any{"aud": allowedClientId},
 			profile:    new(profileOf("jane.doe@jetbrains.com")),
@@ -506,6 +515,7 @@ func TestConfigFromEnv(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, ModeLog, config.Mode)
 	assert.Equal(t, map[string]string{allowedClientId: "authenticator", "abc": "detector"}, config.SpaceApplications)
+	assert.Empty(t, config.SpaceUserApplications)
 	assert.Equal(t, []string{"jetbrains.com"}, config.EmailDomains)
 	assert.Equal(t, "https://jetbrains.team", config.SpaceURL)
 
@@ -519,6 +529,16 @@ func TestConfigFromEnv(t *testing.T) {
 	require.Error(t, err)
 
 	t.Setenv("AUTH_MODE", "log")
+	t.Setenv("AUTH_SPACE_USER_APPLICATIONS", "otherTool="+otherSignInId)
+	config, err = ConfigFromEnv()
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{otherSignInId: "otherTool"}, config.SpaceUserApplications)
+
+	t.Setenv("AUTH_SPACE_USER_APPLICATIONS", otherSignInId)
+	_, err = ConfigFromEnv()
+	require.Error(t, err)
+
+	t.Setenv("AUTH_SPACE_USER_APPLICATIONS", "")
 	t.Setenv("AUTH_SPACE_APPLICATIONS", allowedClientId)
 	_, err = ConfigFromEnv()
 	require.Error(t, err)

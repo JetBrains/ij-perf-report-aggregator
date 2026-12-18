@@ -58,6 +58,9 @@ type Config struct {
 	// SpaceSignInClientId is the Space application people sign in through. A user token is accepted only if it was
 	// created through this application, and only when SpaceClientSecret is set too.
 	SpaceSignInClientId string
+	// SpaceUserApplications maps the client id of each other Space application whose sign-in is accepted to a name
+	// for the log: a person who signed in to that application's tool sends the same token to IJ Perf.
+	SpaceUserApplications map[string]string
 	// SpaceClientSecret is the secret of that application. With it IJ Perf reads the profile of a token's user:
 	// the token itself has an empty scope and may not.
 	SpaceClientSecret string
@@ -254,7 +257,7 @@ type spaceClaims struct {
 }
 
 // spaceToken accepts the token of an allowlisted Space application or of a person who signed in through the
-// sign-in application. The claims are not verified here: they say whether the token is worth showing to Space, and
+// sign-in application or an application of SpaceUserApplications. The claims are not verified here: they say whether the token is worth showing to Space, and
 // once Space accepts the token they are what Space signed.
 func (a *Authenticator) spaceToken(ctx context.Context, token string) (Identity, time.Time, error) {
 	var expiresAt time.Time
@@ -286,8 +289,8 @@ func (a *Authenticator) spaceToken(ctx context.Context, token string) (Identity,
 			return Identity{}, expiresAt, refusal("Space user tokens are not configured")
 		case strings.TrimRight(claims.Issuer, "/") != a.config.SpaceURL:
 			return Identity{}, expiresAt, refusal("Space user token is of another Space")
-		case claims.Audience != a.config.SpaceSignInClientId:
-			return Identity{}, expiresAt, refusal("Space user token was not created through the sign-in application")
+		case claims.Audience != a.config.SpaceSignInClientId && a.config.SpaceUserApplications[claims.Audience] == "":
+			return Identity{}, expiresAt, refusal("Space user token was not created through an accepted sign-in application")
 		case claims.Subject == "":
 			return Identity{}, expiresAt, refusal("Space user token names no user")
 		}

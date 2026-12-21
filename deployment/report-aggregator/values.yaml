@@ -39,6 +39,10 @@ collector:
   buildConfigurations: []
 degradationDetector:
   healthSlackChannel: ""
+  # Kubernetes secret with the key `token`: the permanent token of a Space application of auth.spaceApplications,
+  # which the detector sends to the backend. It is optional: without it the detector sends no credential, which
+  # the backend refuses in the "enforce" mode.
+  backendTokenSecret: ij-perf-detector-api-token
   # Kubernetes secret of the GitHub App that can read the releases of JetBrains/ide-infrastructure-alerts, with the
   # keys `app-id` and `private-key` (the PEM file of the app). Socrat reads its settings with the same app. The
   # secret is optional: without it the detector uses the settings of the release that is built into its image and

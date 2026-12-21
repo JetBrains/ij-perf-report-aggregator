@@ -38,6 +38,14 @@ spec:
                       key: token
                 - name: BACKEND_URL
                   value: "http://backend:80"
+                # The token of a Space application that the backend accepts, see auth.spaceApplications (AT-5867).
+                # Without the secret the detector calls the backend without a credential.
+                - name: BACKEND_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ .Values.degradationDetector.backendTokenSecret }}
+                      key: token
+                      optional: true
                 # The GitHub App that reads the notification settings from the releases of the private repository
                 # JetBrains/ide-infrastructure-alerts. Without the secret the detector uses the settings that are
                 # built into its image.

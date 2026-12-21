@@ -1,14 +1,53 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	detector "github.com/JetBrains/ij-perf-report-aggregator/pkg/degradation-detector"
 	"github.com/JetBrains/ij-perf-report-aggregator/pkg/degradation-detector/setting"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
+
+func TestBackendTokenGoesToTheBackendOnly(t *testing.T) {
+	t.Parallel()
+	echo := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(r.Header.Get("Authorization")))
+	})
+	backend := httptest.NewServer(echo)
+	t.Cleanup(backend.Close)
+	other := httptest.NewServer(echo)
+	t.Cleanup(other.Close)
+
+	// what the server got as the Authorization header of a request, which may carry one of its own
+	sent := func(client *http.Client, serverUrl string, authorization string) string {
+		request, err := http.NewRequestWithContext(context.Background(), http.MethodGet, serverUrl+"/api/meta/accidents", http.NoBody)
+		require.NoError(t, err)
+		if authorization != "" {
+			request.Header.Set("Authorization", authorization)
+		}
+		response, err := client.Do(request)
+		require.NoError(t, err)
+		defer response.Body.Close()
+		body, err := io.ReadAll(response.Body)
+		require.NoError(t, err)
+		assert.Equal(t, authorization, request.Header.Get("Authorization"), "the request of the caller is not changed")
+		return string(body)
+	}
+
+	client := createHttpClient(backend.URL, "the-token")
+	assert.Equal(t, "Bearer the-token", sent(client, backend.URL, ""))
+	assert.Empty(t, sent(client, other.URL, ""), "Slack, GitHub and the hooks do not get the token")
+	assert.Equal(t, "Bearer of-the-hook", sent(client, backend.URL, "Bearer of-the-hook"), "a credential of the request wins")
+
+	assert.Empty(t, sent(createHttpClient(backend.URL, ""), backend.URL, ""), "without a token the requests carry no credential")
+}
 
 func TestUnitTestsWithoutSubscriberMessage(t *testing.T) {
 	t.Parallel()

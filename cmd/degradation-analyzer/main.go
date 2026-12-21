@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -20,7 +21,7 @@ import (
 
 func main() {
 	backendUrl := getBackendUrl()
-	client := createHttpClient()
+	client := createHttpClient(backendUrl, strings.TrimSpace(os.Getenv("BACKEND_TOKEN")))
 	slog.Info("started")
 	config := loadAlertsConfig(client)
 	fallback := setting.FallbackChannel(config)
@@ -68,14 +69,34 @@ func getBackendUrl() string {
 	return backendUrl
 }
 
-func createHttpClient() *http.Client {
-	return &http.Client{
-		Timeout: 60 * time.Second,
-		Transport: &http.Transport{
-			MaxIdleConns:        20,
-			MaxIdleConnsPerHost: 10,
-		},
+// createHttpClient returns the client of the whole run. backendToken is the token of a Space application that the
+// backend accepts (AT-5867); with an empty one the requests carry no credential.
+func createHttpClient(backendUrl string, backendToken string) *http.Client {
+	var transport http.RoundTripper = &http.Transport{
+		MaxIdleConns:        20,
+		MaxIdleConnsPerHost: 10,
 	}
+	if backend, err := url.Parse(backendUrl); err == nil && backendToken != "" {
+		transport = backendAuth{host: backend.Host, token: backendToken, next: transport}
+	}
+	return &http.Client{Timeout: 60 * time.Second, Transport: transport}
+}
+
+// backendAuth sends the token to the backend and to no other host: the same client talks to Slack, GitHub and the
+// degradation hooks, which have credentials of their own.
+type backendAuth struct {
+	host  string
+	token string
+	next  http.RoundTripper
+}
+
+func (t backendAuth) RoundTrip(request *http.Request) (*http.Response, error) {
+	if request.URL.Host == t.host && request.Header.Get("Authorization") == "" {
+		// a RoundTripper must not change the request it is given
+		request = request.Clone(request.Context())
+		request.Header.Set("Authorization", "Bearer "+t.token)
+	}
+	return t.next.RoundTrip(request)
 }
 
 // loadAlertsConfig reads who gets which notification from the latest release of ide-infrastructure-alerts.

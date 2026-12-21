@@ -26,7 +26,10 @@ const (
 
 const (
 	logRepeatInterval = 10 * time.Minute
-	maxLoggedCallers  = 10_000
+	// accessGuideURL is the page that tells each kind of caller how it gets a credential. A 401 names it for the
+	// callers that read the body: scripts and people. An MCP client reads WWW-Authenticate.
+	accessGuideURL   = "https://github.com/JetBrains/ij-perf-report-aggregator/blob/master/docs/api-access.md"
+	maxLoggedCallers = 10_000
 )
 
 // ConfigFromEnv reads AUTH_MODE, AUTH_SPACE_URL, AUTH_SPACE_APPLICATIONS (name=clientId, comma-separated),
@@ -140,7 +143,7 @@ func Middleware(authenticator *Authenticator, isExempt func(path string) bool) f
 				} else {
 					writer.Header().Set("WWW-Authenticate", challenge)
 				}
-				http.Error(writer, "Unauthorized", http.StatusUnauthorized)
+				http.Error(writer, "Unauthorized. How to get a credential for the IJ Perf API: "+accessGuideURL, http.StatusUnauthorized)
 			}
 		})
 	}

@@ -195,6 +195,7 @@ func TestEnforceRejectsRequestWithoutCredential(t *testing.T) {
 
 	assert.Equal(t, http.StatusUnauthorized, recorder.Code)
 	assert.Equal(t, "Bearer", recorder.Header().Get("WWW-Authenticate"))
+	assert.Contains(t, recorder.Body.String(), "/docs/api-access.md", "the answer says where to read how to get a credential")
 }
 
 func TestLogModeLetsEveryRequestThrough(t *testing.T) {

@@ -99,25 +99,20 @@ func getMetricFromTestName(test string) []string {
 }
 
 func getClionMetricFromTestName(test string) []string {
-	if strings.Contains(test, "/gotoDeclaration") {
-		return []string{
-			"clionGotoDeclaration",
-		}
-	}
 	if strings.Contains(test, "checkLocalTestConfig") {
 		return []string{"waitFirstTestGutter"}
 	}
 	if strings.Contains(test, "/indexing") {
-		return []string{"ocSymbolBuildingTimeMs", "backendIndexingTimeMs", "rd.memory.allocatedManagedMemoryMb/afterIndexing"}
+		return []string{"ocSymbolBuildingTimeMs", "backendIndexingTimeMs", "JVM.heapUsageMb/afterIndexing", "rd.memory.allocatedManagedMemoryMb/afterIndexing"}
 	}
 	if strings.Contains(test, "/completion") {
 		return []string{"fus_time_to_show_90p"}
 	}
 	if strings.Contains(test, "/findUsages") {
-		return []string{"findUsagesInToolWindow", "findUsagesInToolWindow#number"}
+		return []string{"findUsagesInToolWindow", "findUsagesInToolWindow#number", "rd.memory.allocatedManagedMemoryMb/afterFindUsages"}
 	}
 	if strings.Contains(test, "/gotoDeclaration") {
-		return []string{"clionGotoDeclaration"}
+		return []string{"clionGotoDeclaration", "rd.memory.allocatedManagedMemoryMb/afterGotoDeclaration"}
 	}
 	if strings.Contains(test, "/go-to-all-with-warmup") {
 		return []string{"searchEverywhere", "searchEverywhere_first_elements_added"}

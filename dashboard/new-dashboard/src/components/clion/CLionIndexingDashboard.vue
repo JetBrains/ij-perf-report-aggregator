@@ -91,6 +91,20 @@
         </section>
       </div>
     </section>
+
+    <Divider title="Number of indexed files" />
+
+    <section class="flex gap-x-6 flex-col md:flex-row">
+      <div class="flex-1 min-w-0">
+        <section>
+          <GroupProjectsChart
+            :label="`Number of indexed files`"
+            :measure="['numberOfIndexedFiles']"
+            :projects="['radler/abseil_cpp/indexing', 'radler/curl/indexing', 'radler/opencv/indexing', 'radler/llvm/indexing', 'radler/zephyr_bap_broadcast_sink/indexing']"
+          />
+        </section>
+      </div>
+    </section>
   </DashboardPage>
 </template>
 

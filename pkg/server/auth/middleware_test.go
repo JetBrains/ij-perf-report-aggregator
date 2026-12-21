@@ -215,6 +215,24 @@ func TestLogModeLetsEveryRequestThrough(t *testing.T) {
 	assert.True(t, reached)
 }
 
+func TestCallerLogSkipsRepeats(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	log := &callerLog{now: func() time.Time { return now }, lastLogged: make(map[string]time.Time)}
+
+	assert.False(t, log.isRepeat("accepted", "space-application", "gateway"))
+	assert.True(t, log.isRepeat("accepted", "space-application", "gateway"))
+	assert.False(t, log.isRepeat("accepted", "space-application", "detector"), "another caller is a line of its own")
+	// the parts are kept apart: two lines whose parts only join to the same text differ
+	assert.False(t, log.isRepeat("accepted", "space-application", "gate", "way"))
+
+	now = now.Add(logRepeatInterval - time.Second)
+	assert.True(t, log.isRepeat("accepted", "space-application", "gateway"))
+	now = now.Add(time.Second)
+	assert.False(t, log.isRepeat("accepted", "space-application", "gateway"), "the caller is listed again after the interval")
+	assert.True(t, log.isRepeat("accepted", "space-application", "gateway"))
+}
+
 func TestExemptPathStaysOpen(t *testing.T) {
 	t.Parallel()
 	p := newProviders(t)

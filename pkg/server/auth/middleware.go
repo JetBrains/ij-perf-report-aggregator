@@ -105,7 +105,7 @@ func Middleware(authenticator *Authenticator, isExempt func(path string) bool) f
 		return nil
 	}
 
-	rejected := &rejectionLog{now: config.Now, lastLogged: make(map[string]time.Time)}
+	callers := &callerLog{now: config.Now, lastLogged: make(map[string]time.Time)}
 	// RFC 9728: the 401 tells an MCP client where to read how it signs in
 	challenge := "Bearer"
 	if authenticator.OAuthEnabled() {
@@ -119,14 +119,15 @@ func Middleware(authenticator *Authenticator, isExempt func(path string) bool) f
 				return
 			}
 
-			_, err := authenticator.Authenticate(request)
+			identity, err := authenticator.Authenticate(request)
 			if err == nil {
+				callers.accepted(request, identity)
 				next.ServeHTTP(writer, request)
 				return
 			}
 
 			enforce := config.Mode == ModeEnforce || isEnforcedPath(config.EnforcedPaths, request.URL.Path)
-			rejected.record(request, err, enforce)
+			callers.rejected(request, err, enforce)
 			switch {
 			case !enforce:
 				next.ServeHTTP(writer, request)
@@ -154,18 +155,57 @@ func isEnforcedPath(prefixes []string, path string) bool {
 	return false
 }
 
-// rejectionLog logs one line per caller, route and reason in logRepeatInterval, so that the log of ModeLog is a
-// list of the callers that still need a credential and not a line per chart query. For /api/mcp a line also says
-// what the caller asked for, see mcpCall, and there is one per method, tool and client name: the project is of the
-// first call only.
-type rejectionLog struct {
+// callerLog logs who calls the API, each distinct line once in logRepeatInterval, so that the log is a list of the
+// callers and not a line per chart query.
+//
+// A rejected call is one line per caller, route and reason: in ModeLog, the callers that still need a credential.
+// For /api/mcp a line also says what the caller asked for, see mcpCall, and there is one per method, tool and
+// client name: the project is of the first call only.
+//
+// An accepted call is one line per identity, host and user agent: the route and the address are of the first call
+// only. Without it a caller that got a credential cannot be told from one that stopped calling.
+type callerLog struct {
 	now func() time.Time
 
 	mu         sync.Mutex
 	lastLogged map[string]time.Time
 }
 
-func (l *rejectionLog) record(request *http.Request, err error, enforced bool) {
+// isRepeat says whether a line of these parts was logged in logRepeatInterval, and takes it as logged now if not.
+func (l *callerLog) isRepeat(parts ...string) bool {
+	key := strings.Join(parts, "\x00")
+	now := l.now()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if last, seen := l.lastLogged[key]; seen && now.Sub(last) < logRepeatInterval {
+		return true
+	}
+	if len(l.lastLogged) >= maxLoggedCallers {
+		clear(l.lastLogged)
+	}
+	l.lastLogged[key] = now
+	return false
+}
+
+// Temporary, AT-5867: remove once AUTH_MODE is "enforce". Until then it tells a caller that got a credential from one
+// that stopped calling; after that every caller has one, and a caller without it is in the rejected lines.
+func (l *callerLog) accepted(request *http.Request, identity Identity) {
+	userAgent := request.UserAgent()
+	if l.isRepeat("accepted", identity.Kind, identity.Name, request.Host, userAgent) {
+		return
+	}
+	slog.Info("authenticated request",
+		"identity", identity.Name,
+		"kind", identity.Kind,
+		"host", request.Host,
+		"method", request.Method,
+		"route", routeOf(request.URL.Path),
+		"client", clientAddress(request),
+		"userAgent", userAgent,
+	)
+}
+
+func (l *callerLog) rejected(request *http.Request, err error, enforced bool) {
 	host := request.Host
 	route := routeOf(request.URL.Path)
 	client := clientAddress(request)
@@ -173,19 +213,7 @@ func (l *rejectionLog) record(request *http.Request, err error, enforced bool) {
 	reason := err.Error()
 	call := readMcpCall(request)
 
-	key := strings.Join([]string{host, request.Method, route, client, userAgent, reason, call.method, call.client, call.tool}, "\x00")
-	now := l.now()
-	l.mu.Lock()
-	last, seen := l.lastLogged[key]
-	isRepeat := seen && now.Sub(last) < logRepeatInterval
-	if !isRepeat {
-		if len(l.lastLogged) >= maxLoggedCallers {
-			clear(l.lastLogged)
-		}
-		l.lastLogged[key] = now
-	}
-	l.mu.Unlock()
-	if isRepeat {
+	if l.isRepeat("rejected", host, request.Method, route, client, userAgent, reason, call.method, call.client, call.tool) {
 		return
 	}
 

@@ -6,7 +6,7 @@ import { CLION_MAIN_METRICS } from "./components/clion/clionMetrics"
 import { KOTLIN_MAIN_METRICS } from "./components/kotlin/projects"
 import type { PerformanceTestsProps } from "./components/common/PerformanceTests.props"
 import type { PerformanceUnitTestsProps } from "./components/common/PerformanceUnitTests.vue"
-import type { ModeComparisonFamily } from "./components/ijLight/modeComparisonTests"
+import type { ModeComparisonFamily } from "./components/unifiedIde/modeComparisonTests"
 
 const COMPONENTS = {
   perfTests: () => import("./components/common/PerformanceTests.vue"),
@@ -55,7 +55,7 @@ enum ROUTE_PREFIX {
   LSP = "/lsp",
   GoLSP = "/goLsp",
   IdeCli = "/idecli",
-  IJLight = "/ijLight",
+  UnifiedIde = "/ijLight",
   Air = "/air",
   IntelliJLspClient = IntelliJ + "/lspClient",
 }
@@ -253,10 +253,10 @@ enum ROUTES {
   IdeCliTests = `${ROUTE_PREFIX.IdeCli}/${TEST_ROUTE}`,
   IdeCliHooks = `${ROUTE_PREFIX.IdeCli}/hooks`,
   IdeCliDashboard = `${ROUTE_PREFIX.IdeCli}/${DASHBOARD_ROUTE}`,
-  IJLightStartupDashboard = `${ROUTE_PREFIX.IJLight}/${STARTUP_ROUTE}`,
-  IJLightPluginLoadDashboard = `${ROUTE_PREFIX.IJLight}/pluginLoad`,
-  IJLightTypingLatencyDashboard = `${ROUTE_PREFIX.IJLight}/typingLatency`,
-  IJLightOpenEditorDashboard = `${ROUTE_PREFIX.IJLight}/openEditor`,
+  UnifiedIdeStartupDashboard = `${ROUTE_PREFIX.UnifiedIde}/${STARTUP_ROUTE}`,
+  UnifiedIdePluginLoadDashboard = `${ROUTE_PREFIX.UnifiedIde}/pluginLoad`,
+  UnifiedIdeTypingLatencyDashboard = `${ROUTE_PREFIX.UnifiedIde}/typingLatency`,
+  UnifiedIdeOpenEditorDashboard = `${ROUTE_PREFIX.UnifiedIde}/openEditor`,
   AirTests = `${ROUTE_PREFIX.Air}/${DEV_TEST_ROUTE}`,
   AirDashboard = `${ROUTE_PREFIX.Air}/${DASHBOARD_ROUTE}`,
   ReportDegradations = "/degradations/report",
@@ -331,9 +331,9 @@ function compareModes(path: ROUTES, props: { dbName: string; table: string }, pa
   return { path, component: COMPONENTS.compareModes, props, meta: { pageTitle } }
 }
 
-// IJ Light page comparing monolith / light / light-upgraded for one test family.
-function ijLightModeComparison(path: ROUTES, family: ModeComparisonFamily, pageTitle: string): RouteRecordRaw {
-  return dashboard(path, () => import("./components/ijLight/ModeComparisonDashboard.vue"), pageTitle, { family })
+// Unified IDE page comparing monolith / light / light-upgraded for one test family.
+function unifiedIdeModeComparison(path: ROUTES, family: ModeComparisonFamily, pageTitle: string): RouteRecordRaw {
+  return dashboard(path, () => import("./components/unifiedIde/ModeComparisonDashboard.vue"), pageTitle, { family })
 }
 
 const IDEA: Product = {
@@ -826,18 +826,18 @@ const IDE_CLI: Product = {
   ],
 }
 
-const IJ_LIGHT: Product = {
-  url: ROUTE_PREFIX.IJLight,
-  label: "IJ Light",
+const UNIFIED_IDE: Product = {
+  url: ROUTE_PREFIX.UnifiedIde,
+  label: "Unified IDE",
   children: [
     {
-      url: ROUTE_PREFIX.IJLight,
+      url: ROUTE_PREFIX.UnifiedIde,
       label: "",
       tabs: [
-        tab(ROUTES.IJLightStartupDashboard, STARTUP_LABEL),
-        tab(ROUTES.IJLightPluginLoadDashboard, "Plugin Load"),
-        tab(ROUTES.IJLightTypingLatencyDashboard, "Typing Latency"),
-        tab(ROUTES.IJLightOpenEditorDashboard, "Open Editor"),
+        tab(ROUTES.UnifiedIdeStartupDashboard, STARTUP_LABEL),
+        tab(ROUTES.UnifiedIdePluginLoadDashboard, "Plugin Load"),
+        tab(ROUTES.UnifiedIdeTypingLatencyDashboard, "Typing Latency"),
+        tab(ROUTES.UnifiedIdeOpenEditorDashboard, "Open Editor"),
       ],
     },
   ],
@@ -866,7 +866,6 @@ export const PRODUCTS = [
   GOLAND,
   IDEA,
   IDE_CLI,
-  IJ_LIGHT,
   IJENT,
   JBR,
   KMT,
@@ -882,6 +881,7 @@ export const PRODUCTS = [
   RUST,
   SCALA,
   TOOLBOX,
+  UNIFIED_IDE,
   WEBSTORM,
 ]
 
@@ -1296,15 +1296,15 @@ const ideCliRoutes = [
   dashboard(ROUTES.IdeCliHooks, () => import("./components/idecli/IdeCliHooks.vue"), "IDE CLI Hooks", { initialMachine: MACHINES.AWS_LINUX }),
 ]
 
-const ijLightRoutes = [
+const unifiedIdeRoutes = [
   startupDashboard(
-    ROUTES.IJLightStartupDashboard,
+    ROUTES.UnifiedIdeStartupDashboard,
     { table: "idea", defaultProject: "JetBrains Light idea", projectFilter: "JetBrains Light", persistentId: "ijLight-startup-dashboard" },
-    "IJ Light Startup dashboard"
+    "Unified IDE Startup dashboard"
   ),
-  dashboard(ROUTES.IJLightPluginLoadDashboard, () => import("./components/ijLight/PluginLoadDashboard.vue"), "IJ Light Plugin Load dashboard"),
-  ijLightModeComparison(ROUTES.IJLightTypingLatencyDashboard, "typingLatency", "IJ Light Typing Latency dashboard"),
-  ijLightModeComparison(ROUTES.IJLightOpenEditorDashboard, "openEditor", "IJ Light Open Editor dashboard"),
+  dashboard(ROUTES.UnifiedIdePluginLoadDashboard, () => import("./components/unifiedIde/PluginLoadDashboard.vue"), "Unified IDE Plugin Load dashboard"),
+  unifiedIdeModeComparison(ROUTES.UnifiedIdeTypingLatencyDashboard, "typingLatency", "Unified IDE Typing Latency dashboard"),
+  unifiedIdeModeComparison(ROUTES.UnifiedIdeOpenEditorDashboard, "openEditor", "Unified IDE Open Editor dashboard"),
 ]
 
 const airRoutes = [
@@ -1342,7 +1342,7 @@ export function getNewDashboardRoutes(): ParentRouteRecord[] {
         ...lspRoutes,
         ...goLspRoutes,
         ...ideCliRoutes,
-        ...ijLightRoutes,
+        ...unifiedIdeRoutes,
         ...airRoutes,
         {
           path: ROUTES.ReportDegradations,

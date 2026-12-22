@@ -2,7 +2,7 @@ import { Chart, ChartDefinition, combineCharts } from "../charts/DashboardCharts
 import { YAxisScale } from "../charts/yAxisScale"
 import { SERIES_NAME_SEPARATOR } from "../common/DataQueryExecutor"
 
-// IJ Light "mode comparison" tests: the same scenario runs as a monolith IDE, as IJ Light, and as IJ Light
+// Unified IDE "mode comparison" tests: the same scenario runs as a monolith IDE, as Unified IDE, and as Unified IDE
 // upgraded, each under simulated network latency (the -0ms/-50ms/-1000ms project suffix).
 // Reports land in perfintDev.idea with the mode in the `mode` column.
 export const MODES = ["light", "light-upgraded", "monolith"]
@@ -60,7 +60,7 @@ interface ModeComparisonPage {
   sections: ModeComparisonSection[]
 }
 
-// com.jetbrains.rdct.ijLight.performance.IjLightTypingLatencyTest
+// com.jetbrains.rdct.ijLight.performance.UnifiedIdeTypingLatencyTest
 const typingLatency: TestFamily = {
   persistentId: "ijLight_typing_latency_dashboard",
   projectPrefix: "ij-light-typing-latency",
@@ -79,7 +79,7 @@ const typingLatency: TestFamily = {
   ],
 }
 
-// Reported by the same IjLightTypingLatencyTest methods, for the file the test then types in.
+// Reported by the same UnifiedIdeTypingLatencyTest methods, for the file the test then types in.
 const openEditor: TestFamily = {
   persistentId: "ijLight_open_editor_dashboard",
   projectPrefix: "ij-light-open-editor",
@@ -117,7 +117,7 @@ function pageFor(family: TestFamily): ModeComparisonPage {
   return { persistentId: family.persistentId, yAxisScale: family.yAxisScale ?? "linear", sections }
 }
 
-// Add the next family here, plus a tab and an ijLightModeComparison route in routes.ts.
+// Add the next family here, plus a tab and an unifiedIdeModeComparison route in routes.ts.
 export const MODE_COMPARISON_PAGES = {
   typingLatency: pageFor(typingLatency),
   openEditor: pageFor(openEditor),

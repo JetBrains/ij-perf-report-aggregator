@@ -39,7 +39,7 @@ import DashboardPage from "../common/DashboardPage.vue"
 import Divider from "../common/Divider.vue"
 import { legendFormatter, MODE_COMPARISON_PAGES, ModeComparisonFamily, MODES } from "./modeComparisonTests"
 
-// One page per test family; the route supplies the family (see ijLightModeComparison in routes.ts).
+// One page per test family; the route supplies the family (see unifiedIdeModeComparison in routes.ts).
 const { family } = defineProps<{ family: ModeComparisonFamily }>()
 
 const page = MODE_COMPARISON_PAGES[family]

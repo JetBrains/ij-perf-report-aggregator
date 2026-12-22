@@ -9,7 +9,7 @@ import * as zlib from "zlib"
 import { configDefaults } from "vitest/config"
 import { PrimeVueResolver } from "@openvue/auto-import-resolver"
 import tailwindcss from "@tailwindcss/vite"
-import { ijPerfSignIn } from "./devServerSignIn"
+import { ijPerfSignIn } from "./devServerSignIn.ts"
 
 // @ts-ignore
 const apiUrl: string = process.env.IJ_PERF_API ?? "https://ij-perf-api.labs.jb.gg"

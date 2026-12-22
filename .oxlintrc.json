@@ -111,6 +111,12 @@
     "vitest/padding-around-before-each-blocks": "off",
     "vitest/padding-around-after-each-blocks": "off"
   },
+  "overrides": [
+    {
+      "files": ["devServerSignIn.ts"],
+      "rules": { "import/no-nodejs-modules": "off" }
+    }
+  ],
   "ignorePatterns": [
     "**/zstd-module.ts",
     "**/tailwind.config.cjs",

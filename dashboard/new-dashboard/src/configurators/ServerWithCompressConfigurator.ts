@@ -8,9 +8,9 @@ import { injectOrError, serverUrlObservableKey } from "../shared/injectionKeys"
 
 export class ServerWithCompressConfigurator implements ServerConfigurator {
   static getDefaultServerUrl(): string {
-    const hostname = window.location.hostname
+    const { hostname, origin } = window.location
     if (hostname === "ij-perf-api.labs.jb.gg" || hostname === "localhost") {
-      return "https://ij-perf-api.labs.jb.gg"
+      return origin
     }
     return "https://ij-perf.labs.jb.gg"
   }

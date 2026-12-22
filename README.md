@@ -20,8 +20,9 @@ Directory `dashboard` contains Vue.js application built using [PrimeVue](https:/
 - `pnpm vite serve` to start a dev server with hot module replacement.
 - `pnpm vite serve --host` to start a dev server with hot module replacement on 0.0.0.0.
 - `pnpm build` to build for production and `pnpm vite preview` to preview the production build.
-- You can change server to the local one in `ServerWithCompressConfigurator.ts`
-  - To test your changes against production server, replace the url to `https://ij-perf-api.labs.jb.gg`. Make sure you have access to the internal network.
+- The dev server proxies `/api` to the production server `https://ij-perf-api.labs.jb.gg`. Make sure you have access to the internal network.
+  - On the first page load it sends you through the IJ Perf sign-in and keeps the token in `~/.config/ij-perf/dashboard-dev-server.json`. `IJ_PERF_TOKEN`, when set, is sent instead.
+  - To use a local server, set `IJ_PERF_API`, for example `IJ_PERF_API=http://localhost:9044 pnpm vite serve`.
 
 To change dashboard, edit your dashboard page in `dashboard/new-dashboard/src/components`
 

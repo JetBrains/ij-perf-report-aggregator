@@ -34,7 +34,6 @@
 <script setup lang="ts">
 import Toast from "openvue/toast"
 import PageLayout from "new-dashboard/src/PageLayout.vue"
-import { PersistentStateManager } from "new-dashboard/src/components/common/PersistentStateManager"
 import { ServerWithCompressConfigurator } from "new-dashboard/src/configurators/ServerWithCompressConfigurator"
 import { limit, refToObservable } from "new-dashboard/src/configurators/rxjs"
 import { serverUrlObservableKey } from "new-dashboard/src/shared/injectionKeys"
@@ -60,7 +59,4 @@ watch(
     limit.clearQueue()
   }
 )
-
-const persistentStateManager = new PersistentStateManager("common", { serverUrl: ServerWithCompressConfigurator.DEFAULT_SERVER_URL })
-persistentStateManager.add("serverUrl", serverUrl)
 </script>

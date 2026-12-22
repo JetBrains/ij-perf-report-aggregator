@@ -9,6 +9,10 @@ import * as zlib from "zlib"
 import { configDefaults } from "vitest/config"
 import { PrimeVueResolver } from "@openvue/auto-import-resolver"
 import tailwindcss from "@tailwindcss/vite"
+import { ijPerfSignIn } from "./devServerSignIn"
+
+// @ts-ignore
+const apiUrl: string = process.env.IJ_PERF_API ?? "https://ij-perf-api.labs.jb.gg"
 
 // https://vitejs.dev/config/
 // noinspection SpellCheckingInspection,TypeScriptUnresolvedVariable
@@ -52,12 +56,16 @@ export default defineConfig({
       ],
     }),
     brotli(),
+    ijPerfSignIn(apiUrl),
   ],
   root: "dashboard/app",
   publicDir: path.resolve(import.meta.dirname, "dashboard/app/public"),
   server: {
     host: "localhost",
     port: 8080,
+    proxy: {
+      "/api": { target: apiUrl, changeOrigin: true },
+    },
   },
   build: {
     // sourcemap: true,

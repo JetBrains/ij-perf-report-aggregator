@@ -105,6 +105,30 @@
         </section>
       </div>
     </section>
+
+    <section class="flex gap-x-6 flex-col md:flex-row">
+      <div class="flex-1 min-w-0">
+        <section>
+          <GroupProjectsChart
+            :label="`Number of backend file symbols`"
+            :measure="['backendFileSymbols']"
+            :projects="['radler/abseil_cpp/indexing', 'radler/curl/indexing', 'radler/opencv/indexing', 'radler/llvm/indexing', 'radler/zephyr_bap_broadcast_sink/indexing']"
+          />
+        </section>
+      </div>
+    </section>
+
+    <section class="flex gap-x-6 flex-col md:flex-row">
+      <div class="flex-1 min-w-0">
+        <section>
+          <GroupProjectsChart
+            :label="`Number of backend collected C++ files`"
+            :measure="['backendCollectedCppFiles']"
+            :projects="['radler/abseil_cpp/indexing', 'radler/curl/indexing', 'radler/opencv/indexing', 'radler/llvm/indexing', 'radler/zephyr_bap_broadcast_sink/indexing']"
+          />
+        </section>
+      </div>
+    </section>
   </DashboardPage>
 </template>
 

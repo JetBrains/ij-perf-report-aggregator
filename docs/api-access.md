@@ -1,8 +1,6 @@
 # Access to the IJ Perf API
 
-The IJ Perf API at `https://ij-perf-api.labs.jb.gg` asks every caller for a credential. It is being closed in stages: `/api/mcp` first, the other endpoints later. An endpoint that is not closed yet still answers a call without a credential.
-
-A refused call gets `401 Unauthorized`. Find your case below.
+The IJ Perf API at `https://ij-perf-api.labs.jb.gg` asks every caller for a credential. A call without one gets `401 Unauthorized`. Find your case below.
 
 | You call the API from                                | What you need                                          |
 | ---------------------------------------------------- | ------------------------------------------------------ |
@@ -76,7 +74,7 @@ A session that calls `ij-perf-api.labs.jb.gg` directly, for example from an entr
 
 | What you see                                             | Why                                                                     |
 | -------------------------------------------------------- | ----------------------------------------------------------------------- |
-| `401` and the call had no `Authorization` header         | The endpoint is closed. Get a credential as described above.            |
+| `401` and the call had no `Authorization` header         | The call needs a credential. Get one as described above.                |
 | `401` with `error="invalid_token"` in `WWW-Authenticate` | IJ Perf did not accept the token that the call sent.                    |
 | `503 Authentication is temporarily unavailable`          | IJ Perf could not reach Space or Google to check the token. Call again. |
 

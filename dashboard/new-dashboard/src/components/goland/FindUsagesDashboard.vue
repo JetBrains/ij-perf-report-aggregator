@@ -20,6 +20,12 @@
           :projects="group.projects"
         />
       </section>
+      <JvmCostAccordion
+        :title="group.title"
+        :prefix="group.prefix"
+        :projects="group.projects"
+        :charts="group.jvmCharts"
+      />
     </template>
 
     <AdditionalMetrics :projects="allProjects" />
@@ -31,6 +37,7 @@ import GroupProjectsChart from "../charts/GroupProjectsChart.vue"
 import DashboardPage from "../common/DashboardPage.vue"
 import Divider from "../common/Divider.vue"
 import AdditionalMetrics from "./AdditionalMetrics.vue"
+import JvmCostAccordion from "./JvmCostAccordion.vue"
 import { jvmCostCharts } from "./jvmCostCharts"
 
 interface ChartDef {
@@ -45,6 +52,7 @@ interface GroupDef {
   prefix: string
   projects: string[]
   charts: ChartDef[]
+  jvmCharts: ChartDef[]
 }
 
 const findUsagesProjects = [
@@ -66,8 +74,16 @@ const findUsagesCharts: ChartDef[] = [
   { key: "firstUsage", label: "First Usage Time", measure: "findUsages_firstUsage" },
   { key: "popup", label: "Popup Shown", measure: "findUsage_popup" },
   { key: "number", label: "Number of Usages", measure: "findUsages#number" },
-  ...jvmCostCharts("findUsages", "Find Usages", "findUsages"),
 ]
 
-const allGroups: GroupDef[] = [{ value: "findUsages", title: "Find Usages", prefix: "Find Usages", projects: findUsagesProjects, charts: findUsagesCharts }]
+const allGroups: GroupDef[] = [
+  {
+    value: "findUsages",
+    title: "Find Usages",
+    prefix: "Find Usages",
+    projects: findUsagesProjects,
+    charts: findUsagesCharts,
+    jvmCharts: jvmCostCharts("findUsages", "Find Usages", "findUsages"),
+  },
+]
 </script>

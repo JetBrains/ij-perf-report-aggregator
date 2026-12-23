@@ -28,7 +28,7 @@ const (
 	logRepeatInterval = 10 * time.Minute
 	// accessGuideURL is the page that tells each kind of caller how it gets a credential. A 401 names it for the
 	// callers that read the body: scripts and people. An MCP client reads WWW-Authenticate.
-	accessGuideURL   = "https://github.com/JetBrains/ij-perf-report-aggregator/blob/master/docs/api-access.md"
+	accessGuideURL   = "https://youtrack.jetbrains.com/articles/IJPL-A-2240"
 	maxLoggedCallers = 10_000
 )
 

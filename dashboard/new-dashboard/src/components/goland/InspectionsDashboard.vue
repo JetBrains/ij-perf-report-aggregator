@@ -21,25 +21,13 @@
           :projects="group.projects"
         />
       </section>
-      <ChartAccordion
+      <JvmCostAccordion
         v-if="group.jvmCharts"
-        :lazy="true"
-      >
-        <AccordionPanel value="0">
-          <AccordionHeader>{{ group.title }}: JVM cost</AccordionHeader>
-          <AccordionContent>
-            <section>
-              <GroupProjectsChart
-                v-for="chart in group.jvmCharts"
-                :key="chart.key"
-                :label="`${group.prefix}: ${chart.label}`"
-                :measure="chart.measure"
-                :projects="group.projects"
-              />
-            </section>
-          </AccordionContent>
-        </AccordionPanel>
-      </ChartAccordion>
+        :title="group.title"
+        :prefix="group.prefix"
+        :projects="group.projects"
+        :charts="group.jvmCharts"
+      />
       <InspectionRunsBreakdown
         v-if="group.inspectionRuns"
         :title="`${group.title}: time and problems per inspection`"
@@ -60,14 +48,11 @@
 
 <script lang="ts" setup>
 import GroupProjectsChart from "../charts/GroupProjectsChart.vue"
-import ChartAccordion from "../charts/ChartAccordion.vue"
-import AccordionPanel from "openvue/accordionpanel"
-import AccordionHeader from "openvue/accordionheader"
-import AccordionContent from "openvue/accordioncontent"
 import DashboardPage from "../common/DashboardPage.vue"
 import Divider from "../common/Divider.vue"
 import AdditionalMetrics from "./AdditionalMetrics.vue"
 import PerProjectBreakdown, { BreakdownChart } from "./PerProjectBreakdown.vue"
+import JvmCostAccordion from "./JvmCostAccordion.vue"
 import { jvmCostCharts } from "./jvmCostCharts"
 import InspectionRunsBreakdown from "./InspectionRunsBreakdown.vue"
 import { GO_INSPECTION_FAMILIES, GOLANGCI_LINT_FAMILY, InspectionFamily } from "./inspectionFamilies"

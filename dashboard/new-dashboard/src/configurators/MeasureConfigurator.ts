@@ -487,7 +487,7 @@ export function mergeSeries(dataList: (string | number)[][][], configuration: Da
   const seriesIdToOwnerMeasureName = new Map<number, string>()
   for (const [dataIndex, seriesData] of dataList.entries()) {
     if (seriesData[1]?.length === 0) {
-      console.log("Serie is empty and will be hidden: " + configuration.seriesNames[dataIndex])
+      console.log("Series is empty and will be hidden: " + configuration.seriesNames[dataIndex])
       continue
     }
     const measureName = configuration.measureNames[dataIndex]

@@ -40,7 +40,7 @@ import GroupProjectsChart from "../charts/GroupProjectsChart.vue"
 
 // The pipeline build (ProcessDomainsPithos) reports on refs/heads/main, the GitHub download build on master (for hosts-last-created-issue): show both.
 const BRANCHES = ["master", "refs/heads/main"]
-const PROJECTS = ["ijAllCur", "freezeFlat"]
+const PROJECTS = ["ijAllCur", "freezeFlat", "slowOp", "jetbrainsd"]
 const MEASURES = ["hosts-last-created-issue", "max-hosts-unsorted"]
 
 const DIOGEN_URL = "https://diogen.labs.jb.gg"

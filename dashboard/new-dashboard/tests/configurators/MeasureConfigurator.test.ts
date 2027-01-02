@@ -22,6 +22,8 @@ describe("mergeSeries()", () => {
     expect(result.data).toHaveLength(1)
     expect(result.data[0][0]).toStrictEqual([1000, 1001, 1002, 2000])
     expect(result.data[0][1]).toStrictEqual([200, 190, 180, 120])
+    // Replaying the same query result must not append the old alias a second time.
+    expect(mergeSeries([newNameChunk, oldNameChunk], configuration).data).toStrictEqual(result.data)
   })
 
   it("leaves a single, already time-sorted series untouched", () => {

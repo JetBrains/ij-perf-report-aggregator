@@ -503,7 +503,9 @@ export function mergeSeries(dataList: (string | number)[][][], configuration: Da
         values[i] = i < values.length ? [...values[i], ...seriesDatum] : [...seriesDatum]
       }
     } else {
-      const newId = mergedDataList.push(seriesData) - 1
+      // Merging and rendering replace or append columns. Keep the original
+      // column list intact for a chart recreated from the same query result.
+      const newId = mergedDataList.push([...seriesData]) - 1
       seriesIdsToIndex.set(id, newId)
       seriesIdToSeriesName.set(newId, seriesName)
       seriesIdToRawSeriesName.set(newId, configuration.seriesNames[dataIndex])

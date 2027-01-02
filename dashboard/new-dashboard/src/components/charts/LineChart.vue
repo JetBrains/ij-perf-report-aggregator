@@ -235,7 +235,6 @@ const infoFieldsConfigurator =
 const container = injectOrError(containerKey)
 const sidebarVm = injectOrError(sidebarVmKey)
 
-let chartManager: ChartManager | null
 let chartVm: LineChartVM | null = null
 let unsubscribe: (() => void) | null = null
 
@@ -276,10 +275,14 @@ useDarkModeStore().$subscribe(() => {
 })
 
 function createChart() {
-  if (chartElement.value) {
-    unsubscribe?.()
+  if (!chartElement.value) return
+
+  // ECharts needs the old instance disposed before reusing its DOM node.
+  // Keep the query subscribed until the new VM receives the current result.
+  const unsubscribePrevious = unsubscribe
+  try {
     chartVm?.dispose()
-    chartManager = new ChartManager(chartElement.value, container.value)
+    const chartManager = new ChartManager(chartElement.value, container.value)
     chartVm = new LineChartVM(
       chartManager,
       dataQueryExecutor,
@@ -307,6 +310,8 @@ function createChart() {
     })
     unsubscribe = chartVm.subscribe()
     chartManager.chart.on("click", chartVm.getOnClickHandler(sidebarVm, chartManager, valueUnitFromMeasure.value, accidentsConfigurator))
+  } finally {
+    unsubscribePrevious?.()
   }
 }
 

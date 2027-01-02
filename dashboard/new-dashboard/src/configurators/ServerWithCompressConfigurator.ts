@@ -1,6 +1,6 @@
 import { map } from "rxjs/map"
 import { shareReplay } from "rxjs/share-replay"
-import { combineLatest } from "./rxjs"
+import { combineLatest, scopeSignal } from "./rxjs"
 import { DataQuery, DataQueryExecutorConfiguration, serializeQuery, ServerConfigurator } from "../components/common/dataQuery"
 import { getCompressor, getZstdObservable } from "../components/common/zstd"
 import { dbTypeStore } from "../shared/dbTypes"
@@ -27,12 +27,15 @@ export class ServerWithCompressConfigurator implements ServerConfigurator {
   ) {
     dbTypeStore().setDbType(db)
     serverUrlObservable ??= injectOrError(serverUrlObservableKey)
-    serverUrlObservable.subscribe((url) => {
-      this._serverUrl = url
-    })
+    serverUrlObservable.subscribe(
+      (url) => {
+        this._serverUrl = url
+      },
+      { signal: scopeSignal() }
+    )
     this.observable = combineLatest([serverUrlObservable, getZstdObservable()])
       [map](() => null)
-      [shareReplay](1)
+      [shareReplay]({ bufferSize: 1, refCount: true })
   }
 
   get serverUrl(): string {

@@ -36,6 +36,7 @@ describe("Machine configurator", () => {
       (url: string) =>
         new ColdObservable((sub) => {
           sub.next(url.includes("/api/machineGroups/") ? machineGroupsResponse : [])
+          sub.complete()
         })
     )
 
@@ -49,6 +50,25 @@ describe("Machine configurator", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals()
+  })
+
+  it("shares concurrent classification for a raw machine and lets later selections refresh", async () => {
+    const lookup = vi.fn<typeof fetch>(() => Promise.resolve(Response.json({ group: "linux-blade" })))
+    vi.stubGlobal("fetch", lookup)
+    const server = data.serverConfigurator
+    const create = () => new MachineConfigurator(server, undefined, [], true, ["raw-agent"])
+    const first = create()
+    const second = create()
+    await vi.waitFor(() => {
+      expect(second.selected.value).toStrictEqual(["linux-blade"])
+    })
+    expect(first.selected.value).toStrictEqual(["linux-blade"])
+    expect(lookup).toHaveBeenCalledTimes(1)
+    const later = create()
+    await vi.waitFor(() => {
+      expect(later.selected.value).toStrictEqual(["linux-blade"])
+    })
+    expect(lookup).toHaveBeenCalledTimes(2)
   })
 
   describe("tests without filters", () => {

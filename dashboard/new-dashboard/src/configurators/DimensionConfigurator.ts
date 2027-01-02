@@ -1,12 +1,12 @@
 import { ColdObservable } from "rxjs"
-import { shareReplay } from "rxjs/share-replay"
 import { switchMap } from "rxjs/switch-map"
 import { shallowRef } from "vue"
 import { PersistentStateManager } from "../components/common/PersistentStateManager"
 import { DataQuery, DataQueryConfigurator, DataQueryExecutorConfiguration, DataQueryFilter, serializeQuery, ServerConfigurator } from "../components/common/dataQuery"
 import { ComponentState, createComponentState, updateComponentState } from "./componentState"
 import { configureQueryFilters, createFilterObservable, FilterConfigurator } from "./filter"
-import { fromFetchWithRetryAndErrorHandling, refToObservable } from "./rxjs"
+import { queryRead } from "./queryRead"
+import { refToObservable, scopeSignal } from "./rxjs"
 
 // A DimensionConfigurator's `selected` as a plain array: [] when nothing is selected, a single-element
 // array for a single selection. Normalizes the string | string[] | null shape callers otherwise re-handle.
@@ -20,18 +20,16 @@ export class DimensionConfigurator implements DataQueryConfigurator, FilterConfi
   readonly selected = shallowRef<string | string[] | null>(null)
   readonly values = shallowRef<(string | boolean)[]>([])
 
-  private readonly observable: Observable<string | string[] | null>
-
   constructor(
     readonly name: string,
     readonly multiple: boolean,
     public aliases: Map<string, string> | null = null
-  ) {
-    this.observable = refToObservable(this.selected, true)[shareReplay](1)
-  }
+  ) {}
 
   createObservable(): Observable<string | string[] | null> {
-    return this.observable
+    // A watcher created during mount belongs to that chart's Vue scope.
+    // Sharing it would disconnect sibling charts when the first chart closes.
+    return refToObservable(this.selected, true)
   }
 
   configureQuery(query: DataQuery, configuration: DataQueryExecutorConfiguration): boolean {
@@ -83,7 +81,7 @@ export function loadDimension<T = string[]>(
   }
 
   state.loading = true
-  return fromFetchWithRetryAndErrorHandling<T>(`${serverConfigurator.serverUrl}${apiPath}${serverConfigurator.compressString(serializeQuery(query))}`)
+  return queryRead<T>(serverConfigurator, `${serverConfigurator.serverUrl}${apiPath}${serverConfigurator.compressString(serializeQuery(query))}`)
 }
 
 export function dimensionConfigurator(
@@ -101,18 +99,21 @@ export function dimensionConfigurator(
   updateComponentState(
     createFilterObservable(serverConfigurator, filters)[switchMap](() => loadDimension(name, serverConfigurator, filters, configurator.state)),
     configurator.state
-  ).subscribe((data) => {
-    if (data == null) {
-      return
-    }
+  ).subscribe(
+    (data) => {
+      if (data == null) {
+        return
+      }
 
-    if (customValueSort != null) {
-      data.sort(customValueSort)
-    }
-    configurator.values.value = data
+      if (customValueSort != null) {
+        data.sort(customValueSort)
+      }
+      configurator.values.value = data
 
-    filterSelected(configurator, data)
-  })
+      filterSelected(configurator, data)
+    },
+    { signal: scopeSignal() }
+  )
   return configurator
 }
 

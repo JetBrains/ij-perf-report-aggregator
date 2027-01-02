@@ -39,7 +39,8 @@ import { getMedianScale, scaleToMedian } from "../components/settings/transforms
 import { exponentialSmoothingWithAlphaInference } from "../components/settings/transforms/smoothing"
 import { createComponentState, updateComponentState } from "./componentState"
 import { configureQueryFilters, createFilterObservable, FilterConfigurator } from "./filter"
-import { combineLatest, fromFetchWithRetryAndErrorHandling, refToObservable } from "./rxjs"
+import { queryRead } from "./queryRead"
+import { combineLatest, refToObservable, scopeSignal } from "./rxjs"
 import { removeOutliers } from "../components/settings/transforms/outliers"
 import { getBasicInfo, getBuildId } from "../components/common/sideBar/InfoSidebarPerformance"
 import { useDarkModeStore } from "../shared/useDarkModeStore"
@@ -95,40 +96,38 @@ export class MeasureConfigurator implements DataQueryConfigurator, ChartConfigur
           }
 
           this.state.loading = true
-          return fromFetchWithRetryAndErrorHandling<string[]>(loadMeasureListUrl)
+          return queryRead<string[]>(serverConfigurator, loadMeasureListUrl)
         }),
       this.state
-    ).subscribe((data) => {
-      if (data == null) {
-        return
-      }
+    ).subscribe(
+      (data) => {
+        if (data == null) {
+          return
+        }
 
-      let filtered = data.filter(
-        (it) =>
-          //filter for editor menu
-          !/.*#(update|getchildren|getselection)@.*/i.test(it) &&
-          //filter out _23 metrics, we need them in DB but not in UI
-          (!/.*_\d+(#.*)?$/.test(it) || this.showAllMetrics.value)
-      )
+        let filtered = data.filter(
+          (it) =>
+            //filter for editor menu
+            !/.*#(update|getchildren|getselection)@.*/i.test(it) &&
+            //filter out _23 metrics, we need them in DB but not in UI
+            (!/.*_\d+(#.*)?$/.test(it) || this.showAllMetrics.value)
+        )
 
-      filtered = customSort(filtered, MAIN_METRICS)
+        filtered = customSort(filtered, MAIN_METRICS)
 
-      const selectedRef = this.selected
+        const selectedRef = this.selected
 
-      const selected = selectedRef.value
-      if (selected != null && selected.length > 0) {
-        const selectedInData = selected.filter((it) => data.includes(it))
+        const selected = selectedRef.value
+        const selectedInData = (selected ?? []).filter((it) => data.includes(it))
         if (selectedInData.length > 0) {
           filtered = [...new Set([...filtered, ...selectedInData])]
         }
-
-        if (selectedInData.length !== selected.length) {
-          selectedRef.value = selectedInData
-        }
-      }
-      this.data.value = filtered
-      selectedRef.value = [...new Set([...(selectedRef.value as string[]), ...filtered.filter((value) => MAIN_METRICS_SET.has(value))])]
-    })
+        this.data.value = filtered
+        const next = [...new Set([...selectedInData, ...filtered.filter((value) => MAIN_METRICS_SET.has(value))])]
+        if (!deepEqual(selected, next)) selectedRef.value = next
+      },
+      { signal: scopeSignal() }
+    )
   }
 
   configureQuery(query: DataQuery, configuration: DataQueryExecutorConfiguration): boolean {
@@ -269,19 +268,15 @@ function configureQuery(measureNames: string[], query: DataQuery, configuration:
   const queriedMeasureNames = [...measureNames, ...stdDevCompanions.keys()]
   const ownerMeasureNames = queriedMeasureNames.map((it) => stdDevCompanions.get(it) ?? it)
 
-  query.insertField(
-    {
-      n: "t",
-      sql: "toUnixTimestamp(generated_time)*1000",
-    },
-    0
-  )
+  const time = { n: "t", sql: "toUnixTimestamp(generated_time)*1000" }
+  query.insertField(time, 0)
 
-  // we cannot request several measures in one SQL query - for each measure separate SQl query with filter by measure name
+  // Produce one logical position per metric. The executor merges compatible positions.
   const field: DataQueryDimension = { n: "" }
   query.insertField(field, 1)
 
-  query.addField({ n: "measures", subName: "name" })
+  const metric = { n: "measures", subName: "name" }
+  query.addField(metric)
   query.addField({ n: "measures", subName: "type" })
 
   const prevFilters: DataQueryFilter[] = []
@@ -315,7 +310,7 @@ function configureQuery(measureNames: string[], query: DataQuery, configuration:
       } else {
         field.n = "measures"
         field.subName = "value"
-        addFilter({ f: "measures.name", v: measure })
+        addFilter({ f: `${metric.n}.${metric.subName}`, v: measure })
         valueFieldName = "measures.value"
       }
 
@@ -339,7 +334,10 @@ function configureQuery(measureNames: string[], query: DataQuery, configuration:
   if (query.order != null) {
     throw new Error("order must be configured only by MetricLoader")
   }
-  query.order = "t"
+  query.order = time.n
+  if (query.table !== "measure" && queriedMeasureNames.length > 1) {
+    configuration.projectBatch = { time, metric }
+  }
 }
 
 /**
@@ -505,7 +503,9 @@ export function mergeSeries(dataList: (string | number)[][][], configuration: Da
         values[i] = i < values.length ? [...values[i], ...seriesDatum] : [...seriesDatum]
       }
     } else {
-      const newId = mergedDataList.push(seriesData) - 1
+      // Merging and rendering replace or append columns. Keep the original
+      // column list intact for a chart recreated from the same query result.
+      const newId = mergedDataList.push([...seriesData]) - 1
       seriesIdsToIndex.set(id, newId)
       seriesIdToSeriesName.set(newId, seriesName)
       seriesIdToRawSeriesName.set(newId, configuration.seriesNames[dataIndex])

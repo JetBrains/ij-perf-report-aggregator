@@ -4,6 +4,7 @@ import { DataQuery, DataQueryExecutorConfiguration, DataQueryFilter, ServerConfi
 import { DimensionConfigurator, filterSelected, loadDimension } from "./DimensionConfigurator"
 import { updateComponentState } from "./componentState"
 import { createFilterObservable, FilterConfigurator } from "./filter"
+import { scopeSignal } from "./rxjs"
 
 export const defaultModeName = "default"
 
@@ -70,15 +71,18 @@ export function createTestModeConfigurator(
   updateComponentState(
     createFilterObservable(serverConfigurator, filters)[switchMap](() => loadDimension(name, serverConfigurator, filters, configurator.state)),
     configurator.state
-  ).subscribe((data) => {
-    if (data == null) {
-      return
-    }
+  ).subscribe(
+    (data) => {
+      if (data == null) {
+        return
+      }
 
-    const fetchedValues = data.filter((value, _n, _a) => value != "")
-    const defaultModeArray = Array.isArray(defaultMode) ? defaultMode : [defaultMode]
-    configurator.values.value = [...new Set([...defaultModeArray, ...fetchedValues])]
-    filterSelected(configurator, [...data, ...defaultModeArray])
-  })
+      const fetchedValues = data.filter((value, _n, _a) => value != "")
+      const defaultModeArray = Array.isArray(defaultMode) ? defaultMode : [defaultMode]
+      configurator.values.value = [...new Set([...defaultModeArray, ...fetchedValues])]
+      filterSelected(configurator, [...data, ...defaultModeArray])
+    },
+    { signal: scopeSignal() }
+  )
   return configurator
 }

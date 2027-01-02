@@ -155,7 +155,16 @@ export class SimpleQueryProducer implements QueryProducer {
   }
 }
 
+export interface ProjectBatchConfig {
+  time: DataQueryDimension
+  metric: { n: string; subName: string }
+}
+
 export class DataQueryExecutorConfiguration {
+  // Only raw measurement queries can be partitioned by project after a metric split.
+  // Keep this local to the executor, outside the serialized query.
+  projectBatch?: ProjectBatchConfig
+
   public seriesNames: string[] = []
   readonly measureNames: string[] = []
 

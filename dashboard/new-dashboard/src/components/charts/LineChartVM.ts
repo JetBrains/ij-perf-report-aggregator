@@ -70,6 +70,7 @@ export class LineChartVM {
   // Track if data has been loaded (for accident marker refresh)
   private lastData: DataQueryResult | null = null
   private hoverFade?: HoverFadeController
+  private unwatchAccidents?: () => void
   private autoOpenConfig: AutoOpenConfig | null = null
   private hasAutoOpened = false
   private getFormatter() {
@@ -418,9 +419,8 @@ export class LineChartVM {
     })
 
     // Watch for accidents changes to re-render the chart without re-fetching data
-    let accidentsUnwatch: (() => void) | null = null
     if (this.accidentsConfigurator != null) {
-      accidentsUnwatch = watch(
+      this.unwatchAccidents = watch(
         () => this.accidentsConfigurator?.value.value,
         () => {
           // Trigger a lightweight re-render by "refreshing" the series.
@@ -437,17 +437,13 @@ export class LineChartVM {
 
     this.hoverFade = new HoverFadeController(this.eChart)
 
-    return () => {
-      dataUnsubscribe()
-      accidentsUnwatch?.()
-      this.hoverFade?.dispose()
-    }
+    return dataUnsubscribe
   }
 
   private renderChart(data: DataQueryResult, configuration: DataQueryExecutorConfiguration): void {
     consumeMatchedSelectedPoints()
     const chart = this.eChart.chart
-    const hasData = data.flat(3).length > 0
+    const hasData = data.some((series) => series.some((column) => column.length > 0))
     this.hasDataCallback?.(hasData)
 
     const formatter = this.legendFormatter
@@ -492,6 +488,7 @@ export class LineChartVM {
       configurator
         .configureChart(data, configuration)
         .then((options) => {
+          if (chart.isDisposed()) return
           this.eChart.updateChart(options)
           this.hoverFade?.reapply()
           this.tryAutoOpenSidebar()
@@ -512,6 +509,7 @@ export class LineChartVM {
     if (activeSelection?.chart === this.eChart.chart) {
       activeSelection = null
     }
+    this.unwatchAccidents?.()
     this.hoverFade?.dispose()
     this.eChart.dispose()
   }

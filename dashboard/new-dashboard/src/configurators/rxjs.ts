@@ -5,9 +5,18 @@ import { catchError } from "rxjs/catch-error"
 import { combineLatest as combineLatestSymbol } from "rxjs/combine-latest"
 import { delay } from "rxjs/delay"
 import { distinctUntilChanged } from "rxjs/distinct-until-changed"
-import { mergeMap } from "rxjs/merge-map"
 import { retry } from "rxjs/retry"
-import { ref, Ref, watch } from "vue"
+import { onScopeDispose, Ref, watch } from "vue"
+
+// For subscriptions created by a component during setup, including metadata
+// loads started before the first chart subscribes.
+export function scopeSignal(): AbortSignal {
+  const controller = new AbortController()
+  onScopeDispose(() => {
+    controller.abort()
+  }, true)
+  return controller.signal
+}
 
 // Every subscriber gets its own watcher and the current value right away (ColdObservable, not the
 // platform Observable, whose concurrent subscribers share one producer and would miss the initial emit).
@@ -36,45 +45,44 @@ export function combineLatest<const Sources extends readonly Observable<unknown>
 export const limit: LimitFunction = pLimit(25)
 
 export function defaultBodyConsumer<T>(response: Response): Promise<T> {
-  return response
-    .clone()
-    .text()
-    .then((text) => {
-      try {
-        return JSON.parse(text) as T
-      } catch {
-        throw new Error("Invalid JSON")
-      }
-    })
+  return response.text().then((text) => {
+    try {
+      return JSON.parse(text) as T
+    } catch {
+      throw new Error("Invalid JSON")
+    }
+  })
 }
 
-export function fromFetchWithRetryAndErrorHandling<T>(
-  request: Request | string,
-  bodyConsumer: (response: Response) => Promise<T> = defaultBodyConsumer,
-  controller: AbortController | null = null
-): Observable<T> {
-  const numberOfRetries = ref(0)
-  // the fetch starts on subscribe (and again on every retry), not when this function is called
-  return ColdObservable.from([request])
-    [mergeMap]((request) => {
-      const signal = (controller ?? new AbortController()).signal
-      return limit(() =>
-        fetch(request, {
-          signal,
-          headers: numberOfRetries.value > 0 ? { "Cache-Control": "no-cache" } : undefined,
-        })
-      )
+export function fromFetchWithRetryAndErrorHandling<T>(request: Request | string, bodyConsumer: (response: Response) => Promise<T> = defaultBodyConsumer): Observable<T> {
+  let numberOfRetries = 0
+  return new ColdObservable<T>((subscriber) => {
+    // Keep the request and body read under the same subscription. An obsolete
+    // queued task never starts a fetch, and an aborted read must not retry.
+    const { signal } = subscriber
+    void limit(() => {
+      signal.throwIfAborted()
+      return fetch(request, {
+        signal,
+        headers: numberOfRetries > 0 ? { "Cache-Control": "no-cache" } : undefined,
+      })
     })
-    [mergeMap]((response) => {
-      if (response.ok) {
+      .then((response) => {
+        if (!response.ok) throw new Error(`cannot load (status=${response.status})`)
         return bodyConsumer(response)
-      }
-      throw new Error(`cannot load (status=${response.status})`)
-    })
+      })
+      .then((value) => {
+        subscriber.next(value)
+        subscriber.complete()
+      })
+      .catch((error: unknown) => {
+        if (subscriber.active) subscriber.error(error)
+      })
+  })
     [retry]({
       count: 10,
       delay(error) {
-        numberOfRetries.value++
+        numberOfRetries++
         return ColdObservable.from([error])[delay](1000)
       },
     })

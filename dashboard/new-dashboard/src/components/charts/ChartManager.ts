@@ -46,7 +46,10 @@ export class ChartManager {
 
     this.resizeObserver = new ResizeObserver(
       throttle(() => {
-        this.chart.resize()
+        if (this.chart.isDisposed()) return
+        if (this.chart.getWidth() !== chartContainer.clientWidth || this.chart.getHeight() !== chartContainer.clientHeight) {
+          this.chart.resize()
+        }
       }, 300)
     )
     this.resizeContainer = resizeContainer ?? document.body

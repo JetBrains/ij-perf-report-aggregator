@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { effectScope } from "vue"
+import { effectScope, nextTick } from "vue"
 import { ColdObservable } from "rxjs"
 import { createBranchConfigurator } from "../../src/configurators/BranchConfigurator"
 import { DimensionConfigurator } from "../../src/configurators/DimensionConfigurator"
-import { privateBuildConfigurator } from "../../src/configurators/PrivateBuildConfigurator"
+import { PrivateBuildConfigurator, privateBuildConfigurator } from "../../src/configurators/PrivateBuildConfigurator"
 import { createTestModeConfigurator } from "../../src/configurators/TestModeConfigurator"
 import { limit, scopeSignal } from "../../src/configurators/rxjs"
 import { queryRead } from "../../src/configurators/queryRead"
@@ -37,6 +37,26 @@ describe("dashboard reads", () => {
     expect(teardown).not.toHaveBeenCalled()
     scope.stop()
     expect(teardown).toHaveBeenCalledTimes(3)
+  })
+
+  it("keeps watching Triggered by after the first synchronously mounted chart closes", async () => {
+    const filter = new PrivateBuildConfigurator()
+    const first = effectScope()
+    const second = effectScope()
+    const received: (string | string[] | null)[] = []
+    try {
+      first.run(() => filter.createObservable().subscribe(() => {}, { signal: scopeSignal() }))
+      second.run(() => filter.createObservable().subscribe((value) => received.push(value), { signal: scopeSignal() }))
+      filter.selected.value = ["before"]
+      await nextTick()
+      first.stop()
+      filter.selected.value = ["after"]
+      await nextTick()
+      expect(received).toStrictEqual([null, ["before"], ["after"]])
+    } finally {
+      first.stop()
+      second.stop()
+    }
   })
 
   it("reads the current selection when the last dimension subscriber left before a change", () => {

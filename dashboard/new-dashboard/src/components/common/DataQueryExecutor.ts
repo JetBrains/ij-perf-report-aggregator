@@ -49,12 +49,7 @@ export class DataQueryExecutor {
         const mergedQueries = mergeQueries(queries, configuration)
 
         const loadingResult: Result = { query, configuration, data: null, isLoading: true }
-        const results = ColdObservable[forkJoin](
-          batchProjects(mergedQueries).map((batch) => {
-            const stringQuery = JSON.stringify(batch.query)
-            return queryRead<DataQueryResult>(serverConfigurator, serverConfigurator.computeSerializedQueryUrl(`[${stringQuery}]`))[map]((data) => splitProjects(batch, data))
-          })
-        )
+        const results = loadQueries(serverConfigurator, mergedQueries, configuration)
         // pass context along with data and flatten result
         return ColdObservable.from([loadingResult])[concat]([results[map]((data): Result => ({ query, configuration, data: data.flat(1), isLoading: false }))])
       })
@@ -74,6 +69,24 @@ export class DataQueryExecutor {
       controller.abort()
     }
   }
+}
+
+function loadQueries(serverConfigurator: ServerConfigurator, queries: DataQuery[], configuration: DataQueryExecutorConfiguration): Observable<DataQueryResult[]> {
+  const read = (request: DataQuery) => queryRead<DataQueryResult>(serverConfigurator, serverConfigurator.computeSerializedQueryUrl(JSON.stringify([request])))
+  return ColdObservable[forkJoin](
+    batchProjects(queries, configuration.projectBatch).map((batch) => {
+      const response = read(batch.query)
+      const split = batch.split
+      if (!split) return response
+      return response[switchMap]((data) => {
+        const restored = splitProjects(batch, data)
+        if (restored != null) return ColdObservable.from([restored])
+        // Retry only this batch without grouping. The parent subscription
+        // still owns cancellation, and the original order is preserved.
+        return ColdObservable[forkJoin](split.originals.map((original) => read(original)))[map]((parts) => parts.flat(1))
+      })
+    })
+  )
 }
 
 // https://stackoverflow.com/a/43053803

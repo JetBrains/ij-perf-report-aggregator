@@ -1,5 +1,4 @@
 import { ColdObservable } from "rxjs"
-import { shareReplay } from "rxjs/share-replay"
 import { switchMap } from "rxjs/switch-map"
 import { shallowRef } from "vue"
 import { PersistentStateManager } from "../components/common/PersistentStateManager"
@@ -21,18 +20,16 @@ export class DimensionConfigurator implements DataQueryConfigurator, FilterConfi
   readonly selected = shallowRef<string | string[] | null>(null)
   readonly values = shallowRef<(string | boolean)[]>([])
 
-  private readonly observable: Observable<string | string[] | null>
-
   constructor(
     readonly name: string,
     readonly multiple: boolean,
     public aliases: Map<string, string> | null = null
-  ) {
-    this.observable = refToObservable(this.selected, true)[shareReplay]({ bufferSize: 1, refCount: true })
-  }
+  ) {}
 
   createObservable(): Observable<string | string[] | null> {
-    return this.observable
+    // A watcher created during mount belongs to that chart's Vue scope.
+    // Sharing it would disconnect sibling charts when the first chart closes.
+    return refToObservable(this.selected, true)
   }
 
   configureQuery(query: DataQuery, configuration: DataQueryExecutorConfiguration): boolean {

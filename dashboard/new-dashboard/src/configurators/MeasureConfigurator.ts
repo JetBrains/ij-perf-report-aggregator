@@ -268,19 +268,15 @@ function configureQuery(measureNames: string[], query: DataQuery, configuration:
   const queriedMeasureNames = [...measureNames, ...stdDevCompanions.keys()]
   const ownerMeasureNames = queriedMeasureNames.map((it) => stdDevCompanions.get(it) ?? it)
 
-  query.insertField(
-    {
-      n: "t",
-      sql: "toUnixTimestamp(generated_time)*1000",
-    },
-    0
-  )
+  const time = { n: "t", sql: "toUnixTimestamp(generated_time)*1000" }
+  query.insertField(time, 0)
 
-  // we cannot request several measures in one SQL query - for each measure separate SQl query with filter by measure name
+  // Produce one logical position per metric. The executor merges compatible positions.
   const field: DataQueryDimension = { n: "" }
   query.insertField(field, 1)
 
-  query.addField({ n: "measures", subName: "name" })
+  const metric = { n: "measures", subName: "name" }
+  query.addField(metric)
   query.addField({ n: "measures", subName: "type" })
 
   const prevFilters: DataQueryFilter[] = []
@@ -314,7 +310,7 @@ function configureQuery(measureNames: string[], query: DataQuery, configuration:
       } else {
         field.n = "measures"
         field.subName = "value"
-        addFilter({ f: "measures.name", v: measure })
+        addFilter({ f: `${metric.n}.${metric.subName}`, v: measure })
         valueFieldName = "measures.value"
       }
 
@@ -338,7 +334,10 @@ function configureQuery(measureNames: string[], query: DataQuery, configuration:
   if (query.order != null) {
     throw new Error("order must be configured only by MetricLoader")
   }
-  query.order = "t"
+  query.order = time.n
+  if (query.table !== "measure" && queriedMeasureNames.length > 1) {
+    configuration.projectBatch = { time, metric }
+  }
 }
 
 /**

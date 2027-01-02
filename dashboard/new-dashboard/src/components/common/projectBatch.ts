@@ -1,68 +1,110 @@
+import { deepEqual } from "fast-equals"
 import type { DataQueryResult } from "./DataQueryExecutor"
-import type { DataQuery } from "./dataQuery"
+import type { DataQuery, ProjectBatchConfig } from "./dataQuery"
+
+// Bound the size of each scan and the work a slow project can hold up.
+const MAX_PROJECTS_PER_BATCH = 20
+const PROJECT_FIELD = "project"
 
 interface Batch {
   query: DataQuery
-  projects?: string[]
+  split?: {
+    originals: DataQuery[]
+    projects: string[]
+    metrics: string[]
+    projectColumn: number
+    metricColumn: number
+  }
 }
 
-// /api/q supports a single split field. When that split is already used by
-// metrics (e.g. mean + deviation), read adjacent projects together and use
-// the existing tooltip column to restore the original project-major order.
-export function batchProjects(queries: DataQuery[]): Batch[] {
+// /api/q supports one split field. Only combine raw rows when the server
+// already splits by metric and both keys are present in the projected columns.
+function candidate(query: DataQuery, config: ProjectBatchConfig) {
+  const { fields, filters } = query
+  if (!filters || query.aggregator || query.dimensions || query.flat || query.order !== config.time.n) return null
+  if (!deepEqual(fields[0], config.time) || fields.slice(1).some((f) => typeof f !== "string" && f.sql != null)) return null
+
+  const projectColumn = fields.indexOf(PROJECT_FIELD)
+  const metricColumn = fields.findIndex((field) => deepEqual(field, config.metric))
+  if (projectColumn === -1 || metricColumn === -1) return null
+
+  const projects = filters.filter((filter) => filter.f === PROJECT_FIELD)
+  const [project] = projects
+  if (projects.length !== 1 || typeof project.v !== "string" || project.o != null || project.q != null || project.s) return null
+
+  const splits = filters.filter((filter) => filter.s)
+  const [split] = splits
+  if (splits.length !== 1 || split.f !== `${config.metric.n}.${config.metric.subName}` || !Array.isArray(split.v)) return null
+  if (split.v.length < 2 || new Set(split.v).size !== split.v.length || split.q != null || split.o != null) return null
+
+  // Compare all other properties structurally. Filter, field and metric order
+  // are significant, but the insertion order of object properties is not.
+  const shape = { ...query, filters: filters.map((f) => (f === project ? { ...f, v: undefined } : f)) }
+  return { shape, project: project.v, projectColumn, metricColumn, metrics: split.v }
+}
+
+export function batchProjects(queries: DataQuery[], config?: ProjectBatchConfig): Batch[] {
+  if (!config || queries.length < 2) return queries.map((query) => ({ query }))
+
   const batches: Batch[] = []
-  let previous: string | undefined
-  for (const query of queries) {
-    const filters = query.filters ?? []
-    const project = filters.find((filter) => filter.f === "project")
-    if (
-      !project ||
-      typeof project.v !== "string" ||
-      project.q !== undefined ||
-      project.o !== undefined ||
-      project.s ||
-      !filters.some((filter) => filter.f === "measures.name" && filter.s) ||
-      filters.some((filter) => filter.s && filter.f !== "measures.name") ||
-      !query.fields.includes("project") ||
-      query.order !== "t" ||
-      query.aggregator ||
-      query.dimensions ||
-      query.flat
-    ) {
-      previous = undefined
+  const candidates = queries.map((query) => candidate(query, config))
+  for (let start = 0; start < queries.length;) {
+    const first = candidates[start]
+    const query = queries[start]
+    if (!first) {
       batches.push({ query })
+      start++
       continue
     }
 
-    const key = JSON.stringify({ ...query, filters: filters.map((f) => (f === project ? { f: "project" } : f)) })
-    const batch = batches.at(-1)
-    if (key === previous && batch?.projects && batch.projects.length < 20 && !batch.projects.includes(project.v)) {
-      batch.projects.push(project.v)
-      if (batch.projects.length === 2) {
-        batch.query = structuredClone(query)
-        batch.query.filters = filters.map((f) => (f === project ? { f: "project", v: batch.projects } : f))
-      }
-    } else {
-      previous = key
-      batches.push({ query, projects: [project.v] })
+    const projects = [first.project]
+    while (projects.length < MAX_PROJECTS_PER_BATCH) {
+      const next = candidates[start + projects.length]
+      if (!next || projects.includes(next.project) || !deepEqual(first.shape, next.shape)) break
+      projects.push(next.project)
     }
+
+    if (projects.length === 1) {
+      batches.push({ query })
+    } else {
+      const combined = structuredClone(query)
+      combined.filters = combined.filters?.map((f) => (f.f === PROJECT_FIELD ? { ...f, v: projects } : f))
+      const { metrics, projectColumn, metricColumn } = first
+      const originals = queries.slice(start, start + projects.length)
+      batches.push({ query: combined, split: { originals, projects, metrics, projectColumn, metricColumn } })
+    }
+    start += projects.length
   }
   return batches
 }
 
-export function splitProjects({ query, projects }: Batch, data: DataQueryResult): DataQueryResult {
-  if (!projects || projects.length === 1) return data
-  const column = query.fields.indexOf("project")
+// Return null to request the original queries when the combined response cannot
+// be mapped unambiguously. Never turn a missing column into an empty chart.
+export function splitProjects({ query, split }: Batch, data: DataQueryResult): DataQueryResult | null {
+  if (!split) return data
+  const { projects, metrics, projectColumn, metricColumn } = split
+  if (!Array.isArray(data) || data.length !== metrics.length) return null
+  // Go allocates columns for every split on the first row. Bare [] is
+  // valid only when the entire query is empty.
+  if (data.every((series) => Array.isArray(series) && series.length === 0)) return projects.flatMap(() => metrics.map(() => []))
   const positions = new Map(projects.map((name, i) => [name, i]))
-  const result = projects.map(() => data.map((series) => series.map((): (string | number)[] => [])))
+  const result = projects.map(() => metrics.map(() => query.fields.map((): (string | number)[] => [])))
   for (const [metric, series] of data.entries()) {
-    for (const [row, project] of (series[column] ?? []).entries()) {
-      const index = positions.get(project as string)
-      if (index === undefined) throw new Error("Unexpected project in query result")
+    if (!Array.isArray(series)) return null
+    const keys = series[projectColumn]
+    if (series.length !== query.fields.length || !Array.isArray(keys) || series.some((column) => !Array.isArray(column) || column.length !== keys.length)) return null
+    for (const [row, project] of keys.entries()) {
+      const index = typeof project === "string" ? positions.get(project) : undefined
+      if (index === undefined || series[metricColumn][row] !== metrics[metric]) return null
       const target = result[index][metric]
+      // ORDER BY time does not define the order of ties within one project.
+      // Keep the original query's ordering instead of guessing a tie-breaker.
+      const timestamp = series[0][row]
+      const previous = target[0].at(-1)
+      if (typeof timestamp !== "number" || !Number.isFinite(timestamp) || (typeof previous === "number" && timestamp <= previous)) return null
       for (let i = 0; i < series.length; i++) target[i].push(series[i][row])
     }
   }
-  // A query with no matching rows at all returns [] for each split.
-  return result.flatMap((group) => (group.some((series) => series[0]?.length) ? group : group.map(() => [])))
+  // Reproduce the same empty response for projects with no matching rows.
+  return result.flatMap((group) => (group.some((series) => series[0].length) ? group : group.map(() => [])))
 }

@@ -212,7 +212,8 @@ async function execute(scenario: string) {
   vi.stubGlobal(
     "fetch",
     vi.fn<typeof fetch>((input) => {
-      const [request] = JSON.parse(String(input).split("/api/q/")[1]) as DataQuery[]
+      const url = input instanceof Request ? input.url : input.toString()
+      const [request] = JSON.parse(url.split("/api/q/")[1]) as DataQuery[]
       const project = request.filters?.find((f) => f.f === "project")?.v
       requests.push(project)
       return Promise.resolve(Response.json(Array.isArray(project) ? combined : project === "a" ? a : b))
@@ -223,7 +224,9 @@ async function execute(scenario: string) {
     if (data) results.push(data)
   })
   try {
-    await vi.waitFor(() => expect(results).toHaveLength(1))
+    await vi.waitFor(() => {
+      expect(results).toHaveLength(1)
+    })
     return { requests, results, separate: [...a, ...b] }
   } finally {
     stop()

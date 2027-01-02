@@ -20,7 +20,7 @@ interface Batch {
 // /api/q supports one split field. Only combine raw rows when the server
 // already splits by metric and both keys are present in the projected columns.
 function candidate(query: DataQuery, config: ProjectBatchConfig) {
-  const { fields, filters } = query
+  const { fields, filters, ...options } = query
   if (!filters || query.aggregator || query.dimensions || query.flat || query.order !== config.time.n) return null
   if (!deepEqual(fields[0], config.time) || fields.slice(1).some((f) => typeof f !== "string" && f.sql != null)) return null
 
@@ -39,7 +39,7 @@ function candidate(query: DataQuery, config: ProjectBatchConfig) {
 
   // Compare all other properties structurally. Filter, field and metric order
   // are significant, but the insertion order of object properties is not.
-  const shape = { ...query, filters: filters.map((f) => (f === project ? { ...f, v: undefined } : f)) }
+  const shape = { options, fields, filters: filters.map((f) => (f === project ? { ...f, v: undefined } : f)) }
   return { shape, project: project.v, projectColumn, metricColumn, metrics: split.v }
 }
 

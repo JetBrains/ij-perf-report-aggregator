@@ -59,11 +59,15 @@ describe("Machine configurator", () => {
     const create = () => new MachineConfigurator(server, undefined, [], true, ["raw-agent"])
     const first = create()
     const second = create()
-    await vi.waitFor(() => expect(second.selected.value).toStrictEqual(["linux-blade"]))
+    await vi.waitFor(() => {
+      expect(second.selected.value).toStrictEqual(["linux-blade"])
+    })
     expect(first.selected.value).toStrictEqual(["linux-blade"])
     expect(lookup).toHaveBeenCalledTimes(1)
     const later = create()
-    await vi.waitFor(() => expect(later.selected.value).toStrictEqual(["linux-blade"]))
+    await vi.waitFor(() => {
+      expect(later.selected.value).toStrictEqual(["linux-blade"])
+    })
     expect(lookup).toHaveBeenCalledTimes(2)
   })
 

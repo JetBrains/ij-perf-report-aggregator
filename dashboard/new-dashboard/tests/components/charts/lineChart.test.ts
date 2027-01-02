@@ -56,10 +56,14 @@ describe("line chart recreation", () => {
     vi.stubGlobal("fetch", fetch)
     const { app } = mountChart()
     try {
-      await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(1))
+      await vi.waitFor(() => {
+        expect(update).toHaveBeenCalledTimes(1)
+      })
       const initialColumns = [...update.mock.calls[0][0].dataset[0].source]
       useDarkModeStore().toggle()
-      await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(2))
+      await vi.waitFor(() => {
+        expect(update).toHaveBeenCalledTimes(2)
+      })
       expect(fetch).toHaveBeenCalledTimes(1)
       expect(dispose).toHaveBeenCalledTimes(1)
       expect(update.mock.calls[1][0].dataset[0].source).toStrictEqual(initialColumns)
@@ -73,7 +77,9 @@ describe("line chart recreation", () => {
     vi.stubGlobal("fetch", fetch)
     const { app } = mountChart()
     try {
-      await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
+      await vi.waitFor(() => {
+        expect(fetch).toHaveBeenCalledTimes(1)
+      })
       useDarkModeStore().toggle()
       await nextTick()
       expect(dispose).toHaveBeenCalledTimes(1)
@@ -89,9 +95,13 @@ describe("line chart recreation", () => {
     vi.stubGlobal("fetch", fetch)
     const { app, branch, container } = mountChart()
     try {
-      await vi.waitFor(() => expect(container.textContent).toContain("Missing data"))
+      await vi.waitFor(() => {
+        expect(container.textContent).toContain("Missing data")
+      })
       branch.selected.value = "release"
-      await vi.waitFor(() => expect(dispose).toHaveBeenCalledTimes(1))
+      await vi.waitFor(() => {
+        expect(dispose).toHaveBeenCalledTimes(1)
+      })
       expect(update.mock.lastCall?.[0].dataset[0].source[1]).toStrictEqual([42])
       expect(container.textContent).not.toContain("Missing data")
       expect(fetch).toHaveBeenCalledTimes(2)

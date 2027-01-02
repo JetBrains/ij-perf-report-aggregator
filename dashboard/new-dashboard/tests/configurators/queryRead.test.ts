@@ -45,8 +45,17 @@ describe("dashboard reads", () => {
     const second = effectScope()
     const received: (string | string[] | null)[] = []
     try {
-      first.run(() => filter.createObservable().subscribe(() => {}, { signal: scopeSignal() }))
-      second.run(() => filter.createObservable().subscribe((value) => received.push(value), { signal: scopeSignal() }))
+      first.run(() => {
+        filter.createObservable().subscribe(() => {}, { signal: scopeSignal() })
+      })
+      second.run(() => {
+        filter.createObservable().subscribe(
+          (value) => {
+            received.push(value)
+          },
+          { signal: scopeSignal() }
+        )
+      })
       filter.selected.value = ["before"]
       await nextTick()
       first.stop()
@@ -80,12 +89,19 @@ describe("dashboard reads", () => {
       data[0][0] = "changed"
       results.push(data)
     })
-    read().subscribe((data) => results.push(data))
-    await vi.waitFor(() => expect(results).toHaveLength(2))
+    const collect = (data: string[][]) => {
+      results.push(data)
+    }
+    read().subscribe(collect)
+    await vi.waitFor(() => {
+      expect(results).toHaveLength(2)
+    })
     expect(results[1]).toStrictEqual([["original"]])
     expect(fetchMock).toHaveBeenCalledTimes(1)
-    read().subscribe((data) => results.push(data))
-    await vi.waitFor(() => expect(results).toHaveLength(3))
+    read().subscribe(collect)
+    await vi.waitFor(() => {
+      expect(results).toHaveLength(3)
+    })
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 
@@ -98,7 +114,9 @@ describe("dashboard reads", () => {
           new Promise<Response>((_resolve, reject) => {
             const signal = options.signal as AbortSignal
             signals.push(signal)
-            signal.addEventListener("abort", () => reject(new Error("cancelled")))
+            signal.addEventListener("abort", () => {
+              reject(new Error("cancelled"))
+            })
           })
       )
     )
@@ -106,7 +124,9 @@ describe("dashboard reads", () => {
     const second = new AbortController()
     read().subscribe(() => {}, first)
     read().subscribe(() => {}, second)
-    await vi.waitFor(() => expect(signals).toHaveLength(1))
+    await vi.waitFor(() => {
+      expect(signals).toHaveLength(1)
+    })
     first.abort()
     expect(signals[0]).toMatchObject({ aborted: false })
     second.abort()
@@ -115,7 +135,9 @@ describe("dashboard reads", () => {
     read().subscribe(() => {}, next)
     queryRead(server, url + "2").subscribe(() => {}, next)
     queryRead(new TestServerConfigurator("test", "report"), url).subscribe(() => {}, next)
-    await vi.waitFor(() => expect(signals).toHaveLength(4))
+    await vi.waitFor(() => {
+      expect(signals).toHaveLength(4)
+    })
     next.abort()
   })
 
@@ -129,7 +151,9 @@ describe("dashboard reads", () => {
     })
     const active = Array.from({ length: limit.concurrency }, () => limit(() => wait))
     try {
-      scope.run(() => read().subscribe(() => {}, { signal: scopeSignal() }))
+      scope.run(() => {
+        read().subscribe(() => {}, { signal: scopeSignal() })
+      })
       expect(limit.pendingCount).toBeGreaterThan(0)
       scope.stop()
     } finally {

@@ -12,7 +12,9 @@ import { onScopeDispose, Ref, watch } from "vue"
 // loads started before the first chart subscribes.
 export function scopeSignal(): AbortSignal {
   const controller = new AbortController()
-  onScopeDispose(() => controller.abort(), true)
+  onScopeDispose(() => {
+    controller.abort()
+  }, true)
   return controller.signal
 }
 

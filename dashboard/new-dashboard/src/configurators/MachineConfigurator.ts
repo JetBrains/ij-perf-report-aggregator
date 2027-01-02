@@ -284,7 +284,9 @@ function fetchMachineGroup(serverConfigurator: ServerConfigurator, machineName: 
   const url = `${serverConfigurator.serverUrl}/api/machineGroup?machine=${encodeURIComponent(machineName)}`
   let lookup = pending.get(url)
   if (!lookup) {
-    lookup = lookupMachineGroup(url, machineName).finally(() => pending.delete(url))
+    lookup = lookupMachineGroup(url, machineName).finally(() => {
+      pending.delete(url)
+    })
     pending.set(url, lookup)
   }
   return lookup

@@ -27,9 +27,15 @@ export function queryRead<T>(server: ServerConfigurator, url: string): Observabl
     read.subscribe(
       {
         // Consumers can sort, splice or scale their own columns.
-        next: (value) => subscriber.next(structuredClone(value)),
-        error: (error) => subscriber.error(error),
-        complete: () => subscriber.complete(),
+        next: (value) => {
+          subscriber.next(structuredClone(value))
+        },
+        error: (error) => {
+          subscriber.error(error)
+        },
+        complete: () => {
+          subscriber.complete()
+        },
       },
       { signal: subscriber.signal }
     )

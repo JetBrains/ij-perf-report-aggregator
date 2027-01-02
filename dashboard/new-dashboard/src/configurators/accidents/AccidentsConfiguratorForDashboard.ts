@@ -1,5 +1,5 @@
 import { Chart } from "../../components/charts/DashboardCharts"
-import { combineLatest } from "../rxjs"
+import { scopeSignal } from "../rxjs"
 import { TimeRangeConfigurator } from "../TimeRangeConfigurator"
 import { dbTypeStore } from "../../shared/dbTypes"
 import { AccidentsConfigurator } from "./AccidentsConfigurator"
@@ -13,9 +13,12 @@ export class AccidentsConfiguratorForDashboard extends AccidentsConfigurator {
     super()
     this.dbType = dbTypeStore().dbType
     const tests = this.getProjectAndProjectWithMetrics(charts)
-    combineLatest([timeRangeConfigurator.createObservable()]).subscribe(([[timeRange, customRange]]) => {
-      this.loadAccidents(tests, timeRange, customRange)
-    })
+    timeRangeConfigurator.createObservable().subscribe(
+      ([timeRange, customRange]) => {
+        this.loadAccidents(tests, timeRange, customRange)
+      },
+      { signal: scopeSignal() }
+    )
   }
 
   protected getAccidentUrl(): string {

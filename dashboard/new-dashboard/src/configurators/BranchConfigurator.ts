@@ -10,7 +10,7 @@ import { useSettingsStore } from "../components/settings/settingsStore"
 import { DimensionConfigurator, filterSelected, loadDimension } from "./DimensionConfigurator"
 import { updateComponentState } from "./componentState"
 import { createFilterObservable, FilterConfigurator } from "./filter"
-import { refToObservable } from "./rxjs"
+import { refToObservable, scopeSignal } from "./rxjs"
 
 export class BranchConfigurator extends DimensionConfigurator {
   groupBranches: Ref<boolean> = ref(true)
@@ -116,13 +116,16 @@ export function createBranchConfigurator(
   updateComponentState(
     createFilterObservable(serverConfigurator, filters)[switchMap](() => loadDimension("branch", serverConfigurator, filters, configurator.state)),
     configurator.state
-  ).subscribe((data) => {
-    if (data == null) {
-      return
-    }
-    rawData = data
-    processData(data)
-  })
+  ).subscribe(
+    (data) => {
+      if (data == null) {
+        return
+      }
+      rawData = data
+      processData(data)
+    },
+    { signal: scopeSignal() }
+  )
 
   if (settingsStore != null) {
     watch(

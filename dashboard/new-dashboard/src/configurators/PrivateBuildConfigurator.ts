@@ -4,6 +4,7 @@ import { DataQuery, DataQueryExecutorConfiguration, DataQueryFilter, ServerConfi
 import { configureQueryProducer, DimensionConfigurator, filterSelected, loadDimension } from "./DimensionConfigurator"
 import { updateComponentState } from "./componentState"
 import { createFilterObservable, FilterConfigurator } from "./filter"
+import { scopeSignal } from "./rxjs"
 
 export class PrivateBuildConfigurator extends DimensionConfigurator {
   constructor() {
@@ -50,14 +51,17 @@ export function privateBuildConfigurator(
   updateComponentState(
     createFilterObservable(serverConfigurator, filters)[switchMap](() => loadDimension(name, serverConfigurator, filters, configurator.state)),
     configurator.state
-  ).subscribe((data) => {
-    if (data == null) {
-      return
-    }
+  ).subscribe(
+    (data) => {
+      if (data == null) {
+        return
+      }
 
-    configurator.values.value = data.filter((value, _n, _a) => value != "")
+      configurator.values.value = data.filter((value, _n, _a) => value != "")
 
-    filterSelected(configurator, data)
-  })
+      filterSelected(configurator, data)
+    },
+    { signal: scopeSignal() }
+  )
   return configurator
 }

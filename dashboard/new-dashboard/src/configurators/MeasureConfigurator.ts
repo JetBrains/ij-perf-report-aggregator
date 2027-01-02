@@ -39,7 +39,8 @@ import { getMedianScale, scaleToMedian } from "../components/settings/transforms
 import { exponentialSmoothingWithAlphaInference } from "../components/settings/transforms/smoothing"
 import { createComponentState, updateComponentState } from "./componentState"
 import { configureQueryFilters, createFilterObservable, FilterConfigurator } from "./filter"
-import { combineLatest, fromFetchWithRetryAndErrorHandling, refToObservable } from "./rxjs"
+import { queryRead } from "./queryRead"
+import { combineLatest, refToObservable, scopeSignal } from "./rxjs"
 import { removeOutliers } from "../components/settings/transforms/outliers"
 import { getBasicInfo, getBuildId } from "../components/common/sideBar/InfoSidebarPerformance"
 import { useDarkModeStore } from "../shared/useDarkModeStore"
@@ -95,40 +96,38 @@ export class MeasureConfigurator implements DataQueryConfigurator, ChartConfigur
           }
 
           this.state.loading = true
-          return fromFetchWithRetryAndErrorHandling<string[]>(loadMeasureListUrl)
+          return queryRead<string[]>(serverConfigurator, loadMeasureListUrl)
         }),
       this.state
-    ).subscribe((data) => {
-      if (data == null) {
-        return
-      }
+    ).subscribe(
+      (data) => {
+        if (data == null) {
+          return
+        }
 
-      let filtered = data.filter(
-        (it) =>
-          //filter for editor menu
-          !/.*#(update|getchildren|getselection)@.*/i.test(it) &&
-          //filter out _23 metrics, we need them in DB but not in UI
-          (!/.*_\d+(#.*)?$/.test(it) || this.showAllMetrics.value)
-      )
+        let filtered = data.filter(
+          (it) =>
+            //filter for editor menu
+            !/.*#(update|getchildren|getselection)@.*/i.test(it) &&
+            //filter out _23 metrics, we need them in DB but not in UI
+            (!/.*_\d+(#.*)?$/.test(it) || this.showAllMetrics.value)
+        )
 
-      filtered = customSort(filtered, MAIN_METRICS)
+        filtered = customSort(filtered, MAIN_METRICS)
 
-      const selectedRef = this.selected
+        const selectedRef = this.selected
 
-      const selected = selectedRef.value
-      if (selected != null && selected.length > 0) {
-        const selectedInData = selected.filter((it) => data.includes(it))
+        const selected = selectedRef.value
+        const selectedInData = (selected ?? []).filter((it) => data.includes(it))
         if (selectedInData.length > 0) {
           filtered = [...new Set([...filtered, ...selectedInData])]
         }
-
-        if (selectedInData.length !== selected.length) {
-          selectedRef.value = selectedInData
-        }
-      }
-      this.data.value = filtered
-      selectedRef.value = [...new Set([...(selectedRef.value as string[]), ...filtered.filter((value) => MAIN_METRICS_SET.has(value))])]
-    })
+        this.data.value = filtered
+        const next = [...new Set([...selectedInData, ...filtered.filter((value) => MAIN_METRICS_SET.has(value))])]
+        if (!deepEqual(selected, next)) selectedRef.value = next
+      },
+      { signal: scopeSignal() }
+    )
   }
 
   configureQuery(query: DataQuery, configuration: DataQueryExecutorConfiguration): boolean {

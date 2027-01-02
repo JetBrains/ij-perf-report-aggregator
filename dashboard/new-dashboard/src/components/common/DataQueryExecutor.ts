@@ -6,8 +6,10 @@ import { forkJoin } from "rxjs/fork-join"
 import { map } from "rxjs/map"
 import { shareReplay } from "rxjs/share-replay"
 import { switchMap } from "rxjs/switch-map"
-import { combineLatest, defaultBodyConsumer, fromFetchWithRetryAndErrorHandling } from "../../configurators/rxjs"
+import { queryRead } from "../../configurators/queryRead"
+import { combineLatest } from "../../configurators/rxjs"
 import { DataQuery, DataQueryConfigurator, DataQueryDimension, DataQueryExecutorConfiguration, DataQueryFilter, ServerConfigurator } from "./dataQuery"
+import { batchProjects, splitProjects } from "./projectBatch"
 
 export declare type DataQueryResult = (string | number)[][][]
 export declare type DataQueryConsumer = (data: DataQueryResult | null, configuration: DataQueryExecutorConfiguration, isLoading: boolean) => void
@@ -24,21 +26,16 @@ interface Result {
 export class DataQueryExecutor {
   private readonly observable: Observable<Result>
 
-  /**
-   * `isGroup = true` means that this DataQueryExecutor only manages dependent executors but doesn't load data itself.
-   */
-  constructor(configurators: DataQueryConfigurator[]) {
+  constructor(configurators: DataQueryConfigurator[], debounceMs = 100) {
     const serverConfigurator = configurators.find((it): it is ServerConfigurator => "serverUrl" in it && "computeSerializedQueryUrl" in it) as ServerConfigurator
-    let abortController = new AbortController()
     this.observable = combineLatest(
       configurators.map((configurator) => {
         // combineLatest will not emit an initial value until each observable emits at least one value, so, null observer simply emits one null value
         return (configurator.createObservable() ?? ColdObservable.from([null]))[map](() => configurator)
       })
     )
-      [debounce](100)
+      [debounce](debounceMs)
       [switchMap]((configurators) => {
-        abortController.abort()
         const configuration = new DataQueryExecutorConfiguration()
         const query = new DataQuery()
 
@@ -52,18 +49,17 @@ export class DataQueryExecutor {
         const mergedQueries = mergeQueries(queries, configuration)
 
         const loadingResult: Result = { query, configuration, data: null, isLoading: true }
-        abortController = new AbortController()
         const results = ColdObservable[forkJoin](
-          mergedQueries.map((it) => {
-            const stringQuery = JSON.stringify(it)
-            return fromFetchWithRetryAndErrorHandling<DataQueryResult>(serverConfigurator.computeSerializedQueryUrl(`[${stringQuery}]`), defaultBodyConsumer, abortController)
+          batchProjects(mergedQueries).map((batch) => {
+            const stringQuery = JSON.stringify(batch.query)
+            return queryRead<DataQueryResult>(serverConfigurator, serverConfigurator.computeSerializedQueryUrl(`[${stringQuery}]`))[map]((data) => splitProjects(batch, data))
           })
         )
         // pass context along with data and flatten result
         return ColdObservable.from([loadingResult])[concat]([results[map]((data): Result => ({ query, configuration, data: data.flat(1), isLoading: false }))])
       })
       [filter]((it): it is Result => it !== null)
-      [shareReplay](1)
+      [shareReplay]({ bufferSize: 1, refCount: true })
   }
 
   subscribe(listener: DataQueryConsumer): () => void {
@@ -184,9 +180,9 @@ export function generateQueries(query: DataQuery, configuration: DataQueryExecut
  * Returns the name of the filter that can be combined between the two queries, or null if no such filter exists.
  * If there are multiple filters that are different, returns null.
  */
-function getFilterNameForMerge(query1: DataQuery, query2: DataQuery): string | null {
+function getFilterNameForMerge(query1: DataQuery, query2: DataQuery, left: string[], right: string[]): string | null {
   if (query1.filters == undefined || query2.filters == undefined) return null
-  const differingFilters = query1.filters.filter((filter1) => !query2.filters?.some((filter2) => deepEqual(filter1, filter2)))
+  const differingFilters = query1.filters.filter((_, index) => !right.includes(left[index]))
   if (differingFilters.length !== 1) return null
   const targetFilter1 = differingFilters[0]
   const targetFilter2 = query2.filters.find((filter2) => filter2.f === targetFilter1.f)
@@ -195,8 +191,8 @@ function getFilterNameForMerge(query1: DataQuery, query2: DataQuery): string | n
   return targetFilter1.f
 }
 
-function deepEqual(obj1: DataQueryFilter, obj2: DataQueryFilter): boolean {
-  return JSON.stringify(obj1) === JSON.stringify(obj2)
+function filterKeys(query: DataQuery): string[] {
+  return query.filters?.map((filter) => JSON.stringify(filter)) ?? []
 }
 
 function isFilterCanBeMerged(filter1: DataQueryFilter, filter2: DataQueryFilter, fields: (string | DataQueryDimension)[]): boolean {
@@ -226,15 +222,20 @@ function isFilterCanBeMerged(filter1: DataQueryFilter, filter2: DataQueryFilter,
 export function mergeQueries(queries: DataQuery[], configuration: DataQueryExecutorConfiguration | null): DataQuery[] {
   if (queries.length === 1) return queries
   const resultQueries: DataQuery[] = structuredClone(queries)
+  // The pair search restarts after each merge. Serialize each unchanged filter
+  // once, preserving the previous JSON equality and first-match ordering.
+  const keys = resultQueries.map((query) => filterKeys(query))
   const mergedIndexes = configuration == null ? null : queries.map((_, index) => [index])
 
   let currentFilterField: string | null = null
   for (let i = 0; i < resultQueries.length; i++) {
     for (let j = i + 1; j < resultQueries.length; j++) {
-      const matchingFilterField = getFilterNameForMerge(resultQueries[i], resultQueries[j])
+      const matchingFilterField = getFilterNameForMerge(resultQueries[i], resultQueries[j], keys[i], keys[j])
       if ((currentFilterField == null && matchingFilterField != null) || (matchingFilterField === currentFilterField && matchingFilterField != null)) {
         currentFilterField = matchingFilterField
         resultQueries[i].filters = mergeFilters(resultQueries[i].filters, resultQueries[j].filters, resultQueries[i].fields)
+        keys[i] = filterKeys(resultQueries[i])
+        keys.splice(j, 1)
         resultQueries.splice(j, 1) // remove the merged query
         // Track the order in which the backend will return the split results.
         if (mergedIndexes) {

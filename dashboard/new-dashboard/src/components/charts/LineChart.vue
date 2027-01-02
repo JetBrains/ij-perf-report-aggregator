@@ -108,6 +108,7 @@ import { ChartManager } from "./ChartManager"
 import { LineChartVM } from "./LineChartVM"
 import { metricInfoEntries } from "./metricInfoEntries"
 import { YAxisScale } from "./yAxisScale"
+import { useSelectedPointStore } from "../../shared/selectedPointStore"
 import { useDarkModeStore } from "../../shared/useDarkModeStore"
 
 interface LineChartProps {
@@ -204,7 +205,8 @@ const settingStore = useSettingsStore()
 const accidentsConfigurator = inject(accidentsConfiguratorKey, null)
 const chartElement = useTemplateRef<HTMLElement>("chartElement")
 
-const chartIsVisible = useElementVisibility(chartElement)
+// IntersectionObserver resolves percentage margins against width, not height.
+const chartIsVisible = useElementVisibility(chartElement, { rootMargin: `${Math.round(window.innerHeight / 2)}px 0px` })
 
 const skipZeroValuesRef = computed(() => {
   return skipZeroValues
@@ -262,16 +264,21 @@ if (withMeasureName) {
   lineConfigurators.push(new SeriesNameConfigurator(measuresRef.value[0]))
 }
 
-const dataQueryExecutor = new DataQueryExecutor([...lineConfigurators].filter((item): item is DataQueryConfigurator => item != null))
+// The measures are predefined. Coalesce same-tick filter updates without
+// waiting for the interactive metric selector's discovery debounce.
+const dataQueryExecutor = new DataQueryExecutor(
+  lineConfigurators.filter((item): item is DataQueryConfigurator => item != null),
+  0
+)
 
 useDarkModeStore().$subscribe(() => {
-  createChart()
+  if (chartVm != null) createChart()
 })
 
 function createChart() {
   if (chartElement.value) {
-    chartManager?.dispose()
     unsubscribe?.()
+    chartVm?.dispose()
     chartManager = new ChartManager(chartElement.value, container.value)
     chartVm = new LineChartVM(
       chartManager,
@@ -311,31 +318,32 @@ function closeChart() {
   emit("chartClosed", measuresRef.value)
 }
 
-function setupChartOnVisibility() {
-  watch(
-    chartIsVisible,
-    (isVisible) => {
-      if (isVisible && chartVm == null) {
-        createChart()
-      }
-    },
-    { immediate: true }
-  )
-  // If the chart is not visible, still try to create it after a delay
-  setTimeout(() => {
-    if (chartVm == null) {
-      createChart()
-    }
-  }, 1000)
+// Keep the title, anchor and reserved chart height in the document. A point
+// link can target any series, so it still needs the dashboard-wide search.
+const selectedPointStore = useSelectedPointStore()
+function ensureChart() {
+  if (chartVm == null) createChart()
 }
 
 onMounted(() => {
-  setupChartOnVisibility()
+  if (selectedPointStore.selectedPoint || !("IntersectionObserver" in window)) {
+    ensureChart()
+  } else {
+    watch(
+      chartIsVisible,
+      (visible) => {
+        if (visible) ensureChart()
+      },
+      { immediate: true }
+    )
+  }
+  window.addEventListener("beforeprint", ensureChart)
 })
 
 onUnmounted(() => {
+  window.removeEventListener("beforeprint", ensureChart)
   unsubscribe?.()
-  chartManager?.dispose()
+  chartVm?.dispose()
 })
 
 const chartHeight = DEFAULT_LINE_CHART_HEIGHT

@@ -8,7 +8,7 @@ import { DataQuery, DataQueryConfigurator, DataQueryExecutorConfiguration, DataQ
 import { createComponentState, updateComponentState } from "./componentState"
 import { loadDimension } from "./DimensionConfigurator"
 import { createFilterObservable, FilterConfigurator } from "./filter"
-import { combineLatest, refToObservable } from "./rxjs"
+import { combineLatest, refToObservable, scopeSignal } from "./rxjs"
 
 export class MachineConfigurator implements DataQueryConfigurator, FilterConfigurator {
   readonly selected = shallowRef<string[]>([])
@@ -38,7 +38,7 @@ export class MachineConfigurator implements DataQueryConfigurator, FilterConfigu
       [switchMap]((currentFilters) => {
         return createFilterObservable(serverConfigurator, currentFilters)
       })
-      [shareReplay](1)
+      [shareReplay]({ bufferSize: 1, refCount: true })
 
     const listObservable = updateComponentState(
       filterObservable[switchMap](() => {
@@ -48,17 +48,20 @@ export class MachineConfigurator implements DataQueryConfigurator, FilterConfigu
         return loadDimension<MachineGroupResponseItem[]>(name, serverConfigurator, this.filters.value, this.state, "/api/machineGroups/")
       }),
       this.state
-    )[shareReplay](1)
+    )[shareReplay]({ bufferSize: 1, refCount: true })
 
-    listObservable.subscribe((data) => {
-      if (data == null) {
-        return
-      }
+    listObservable.subscribe(
+      (data) => {
+        if (data == null) {
+          return
+        }
 
-      this.groupNameToItem.clear()
-      this.values.value = this.buildGroups(data)
-      void this.normalizeSelectionToGroups(serverConfigurator)
-    })
+        this.groupNameToItem.clear()
+        this.values.value = this.buildGroups(data)
+        void this.normalizeSelectionToGroups(serverConfigurator)
+      },
+      { signal: scopeSignal() }
+    )
 
     // selected value may be a group name, so, we must re-execute query on machine list update
     this.observable = combineLatest([refToObservable(this.selected, true), listObservable])[distinctUntilChanged](deepEqual)
@@ -270,9 +273,26 @@ interface MachineGroupResponseItem {
 
 // Resolves a single raw agent name to its hardware-class group via the backend (the sole owner
 // of the mapping). Falls back to the given name on error.
-async function fetchMachineGroup(serverConfigurator: ServerConfigurator, machineName: string): Promise<string> {
+const groupLookups = new WeakMap<ServerConfigurator, Map<string, Promise<string>>>()
+
+function fetchMachineGroup(serverConfigurator: ServerConfigurator, machineName: string): Promise<string> {
+  let pending = groupLookups.get(serverConfigurator)
+  if (!pending) {
+    pending = new Map()
+    groupLookups.set(serverConfigurator, pending)
+  }
+  const url = `${serverConfigurator.serverUrl}/api/machineGroup?machine=${encodeURIComponent(machineName)}`
+  let lookup = pending.get(url)
+  if (!lookup) {
+    lookup = lookupMachineGroup(url, machineName).finally(() => pending.delete(url))
+    pending.set(url, lookup)
+  }
+  return lookup
+}
+
+async function lookupMachineGroup(url: string, machineName: string): Promise<string> {
   try {
-    const response = await fetch(`${serverConfigurator.serverUrl}/api/machineGroup?machine=${encodeURIComponent(machineName)}`)
+    const response = await fetch(url)
     const parsed = (await response.json()) as { group: string }
     return parsed.group
   } catch {

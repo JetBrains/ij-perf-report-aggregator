@@ -441,13 +441,14 @@ export class LineChartVM {
       dataUnsubscribe()
       accidentsUnwatch?.()
       this.hoverFade?.dispose()
+      this.hoverFade = undefined
     }
   }
 
   private renderChart(data: DataQueryResult, configuration: DataQueryExecutorConfiguration): void {
     consumeMatchedSelectedPoints()
     const chart = this.eChart.chart
-    const hasData = data.flat(3).length > 0
+    const hasData = data.some((series) => series.some((column) => column.length > 0))
     this.hasDataCallback?.(hasData)
 
     const formatter = this.legendFormatter
